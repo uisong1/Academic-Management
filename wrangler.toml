@@ -1,0 +1,15 @@
+# Cloudflare Pages 설정의 기준 파일입니다. 대시보드가 아니라 여기서 바꾸세요.
+# 비밀 값은 여기에 적지 않습니다. database_id는 비밀 값이 아닙니다.
+name = "academic-management"
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-12-01"
+
+[vars]
+# 처리방침과 약관, 운영자 연락처를 공개하기 전에는 "true"로 바꾸지 마세요.
+SIGNUP_OPEN = "false"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "academic-management-db"
+database_id = "7196c492-c5d9-4438-9de1-ed36be7e567b"
+migrations_dir = "migrations"
