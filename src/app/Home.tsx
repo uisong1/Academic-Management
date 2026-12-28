@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { buildAgenda } from '../../shared/agenda';
-import { kstNow, weekday } from '../../shared/kst';
-import type { Course, Item, ItemInput, Me } from '../../shared/types';
+import { buildAgenda, examClashes } from '../../shared/agenda';
+import { formatDate, kstNow, weekday } from '../../shared/kst';
+import type { Course, Item, ItemInput, Kind, Me } from '../../shared/types';
 import { Agenda } from './Agenda';
 import { ApiFailure, api, confirmed, isSignedOut, isUnsure, messageOf } from './api';
 import { ReloginDialog } from './AuthScreen';
 import { changedFields } from './draft';
 import { ItemForm } from './ItemForm';
+import { MonthCalendar } from './MonthCalendar';
+import { EMPTY_PASTE, PasteImport } from './PasteImport';
 import { Settings, type Authed } from './Settings';
 import { createSync } from './sync';
 import { Button } from './ui';
@@ -68,7 +70,42 @@ function useRelogin() {
   return { asking, authed, finish };
 }
 
-type Dialog = { name: 'item'; item?: Item } | { name: 'settings' } | null;
+type Dialog =
+  // fromPaste: 붙여넣기를 하다가 직접 입력하러 왔다. 그만두면 붙여넣기로 돌아간다.
+  { name: 'item'; item?: Item; fromPaste?: boolean } | { name: 'paste' } | { name: 'settings' } | null;
+
+const FILTERS = [
+  ['all', '전체'],
+  ['exam', '시험'],
+  ['assignment', '과제'],
+] as const;
+const VIEWS = [
+  ['list', '목록'],
+  ['month', '달력'],
+] as const;
+
+/** 하나만 고르는 글자 버튼 묶음 */
+function Choice<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: readonly (readonly [T, string])[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div role="group" aria-label={label} className="choice">
+      {options.map(([name, text]) => (
+        <button key={name} type="button" aria-pressed={value === name} onClick={() => onChange(name)}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export function Home({
   email,
@@ -88,6 +125,9 @@ export function Home({
   const [courses, setCourses] = useState<Course[] | null>(null);
   const [loadError, setLoadError] = useState('');
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [paste, setPaste] = useState(EMPTY_PASTE);
+  const [filter, setFilter] = useState<'all' | Kind>('all');
+  const [view, setView] = useState<'list' | 'month'>('list');
   const [notice, setNotice] = useState<{ text: string; undo?: Item; stays?: boolean } | null>(
     initialNotice ? { text: initialNotice, stays: true } : null,
   );
@@ -143,7 +183,7 @@ export function Home({
   );
 
   // 적던 일정이 있으면 창을 닫은 뒤에 계정을 바꾼다.
-  const drafting = dialog?.name === 'item';
+  const drafting = dialog?.name === 'item' || dialog?.name === 'paste';
   useEffect(() => {
     if (otherAccount && !drafting) onAccountChanged(otherAccount);
   }, [otherAccount, drafting, onAccountChanged]);
@@ -187,6 +227,58 @@ export function Home({
       { ...saved, done: toggling.current.get(saved.id) ?? saved.done },
     ]);
 
+  function closePaste() {
+    setPaste(EMPTY_PASTE);
+    setDialog(null);
+  }
+
+  /** 거르기 때문에 방금 저장한 일정이 안 보이지 않게 한다. */
+  const reveal = (saved: ItemInput[]) => {
+    if (filter !== 'all' && saved.some(({ kind }) => kind !== filter)) setFilter('all');
+  };
+
+  async function saveImport(id: string, inputs: ItemInput[], leftOver: number) {
+    let listed = true;
+    await change(() =>
+      authed(async () => {
+        await checkAccount();
+        try {
+          const { imports } = await confirmed(
+            '저장됐는지 확인하지 못했어요. 다시 눌러도 두 번 저장되지 않아요.',
+            () => api<Pick<Me, 'imports'>>('POST', '/api/imports', { id, items: inputs }),
+          );
+          setMe((current) => current && { ...current, imports });
+        } catch (error) {
+          // 로그인이 끊긴 것만으로는 앞서 보낸 요청이 저장됐는지 알 수 없다.
+          if (!isSignedOut(error)) setPaste((current) => ({ ...current, unsure: isUnsure(error) }));
+          if (error instanceof ApiFailure && error.code === 'import_limit') {
+            setMe((current) => current && { ...current, imports: { ...current.imports, used: current.imports.limit } });
+          }
+          throw error;
+        }
+        // 저장은 끝났다. 목록을 못 받아도 실패로 알리지 않는다.
+        try {
+          const { items: list } = await api<{ items: Item[] }>('GET', '/api/items');
+          setItems(list.map((item) => ({ ...item, done: toggling.current.get(item.id) ?? item.done })));
+        } catch {
+          listed = false;
+        }
+      }),
+    );
+    reveal(inputs);
+    setNotice({
+      text: [
+        `${inputs.length}개를 저장했어요.`,
+        leftOver > 0 && `확인하지 않은 ${leftOver}개는 저장하지 않았어요.`,
+        !listed && '목록을 새로 받지 못했으니 화면을 새로고침해 주세요.',
+      ]
+        .filter(Boolean)
+        .join(' '),
+      stays: leftOver > 0 || !listed,
+    });
+    closePaste();
+  }
+
   async function create(input: ItemInput): Promise<Item> {
     const known = unsure.current;
     if (known) {
@@ -222,9 +314,12 @@ export function Home({
           put(item);
         }),
       );
+      reveal([input]);
       setNotice({ text: '저장했어요.' });
     }
-    setDialog(null);
+    // 가져오던 줄이 남아 있으면 이어서 옮겨 적을 수 있게 돌아간다.
+    if (dialog?.name === 'item' && dialog.fromPaste && paste.rows.length > 0) setDialog({ name: 'paste' });
+    else closePaste();
   }
 
   async function remove(item: Item) {
@@ -297,9 +392,13 @@ export function Home({
     }
   }
 
-  const agenda = useMemo(() => buildAgenda(items ?? [], now), [items, now]);
+  const shown = useMemo(() => (items ?? []).filter(({ kind }) => filter === 'all' || kind === filter), [items, filter]);
+  const agenda = useMemo(() => buildAgenda(shown, now), [shown, now]);
+  const clashes = filter === 'assignment' ? [] : examClashes(items ?? [], now.date);
 
+  const openPaste = () => setDialog({ name: 'paste' });
   const openAdd = () => setDialog({ name: 'item' });
+  const actions = { today: now.date, onOpen: (item: Item) => setDialog({ name: 'item', item }), onToggle: toggle };
   const [, month, day] = now.date.split('-').map(Number);
 
   return (
@@ -316,26 +415,46 @@ export function Home({
           {month}월 {day}일 <span className="weekday">{'일월화수목금토'[weekday(now.date)]}요일</span>
         </h1>
         {items && items.length > 0 && (
-          <Button look="primary" onClick={openAdd}>
-            + 추가
-          </Button>
+          <div className="actions">
+            <Button onClick={openPaste}>공지 붙여넣기</Button>
+            <Button look="primary" onClick={openAdd}>
+              + 추가
+            </Button>
+          </div>
         )}
       </div>
 
       {items ? (
         items.length > 0 ? (
-          <Agenda
-            agenda={agenda}
-            today={now.date}
-            onOpen={(item) => setDialog({ name: 'item', item })}
-            onToggle={toggle}
-          />
+          <>
+            <div className="toolbar">
+              <Choice label="거르기" options={FILTERS} value={filter} onChange={setFilter} />
+              <Choice label="보기" options={VIEWS} value={view} onChange={setView} />
+            </div>
+            {clashes.map(({ date, count }) => (
+              <p key={date} className="clash">
+                {formatDate(date)}에 시험이 {count}개 있어요.
+              </p>
+            ))}
+            {view === 'list' ? (
+              <Agenda
+                agenda={agenda}
+                left={filter === 'exam' ? '시험이' : filter === 'assignment' ? '과제가' : '일정이'}
+                {...actions}
+              />
+            ) : (
+              <MonthCalendar items={shown} {...actions} />
+            )}
+          </>
         ) : (
           <div className="empty">
-            <p>시험이나 과제를 넣으면 급한 순서로 보여 드려요.</p>
-            <Button look="primary" onClick={openAdd}>
-              첫 일정 추가
-            </Button>
+            <p>공지를 붙여 넣거나 직접 적으면 급한 순서로 보여 드려요.</p>
+            <div className="actions">
+              <Button look="primary" onClick={openPaste}>
+                공지 붙여넣기
+              </Button>
+              <Button onClick={openAdd}>직접 추가</Button>
+            </div>
           </div>
         )
       ) : loadError ? (
@@ -372,11 +491,24 @@ export function Home({
       {dialog?.name === 'item' && (
         <ItemForm
           initial={dialog.item}
+          courseName={dialog.fromPaste ? paste.course : undefined}
           courses={courses ?? []}
           today={now.date}
           onSave={(input) => save(input, dialog.item)}
           onDelete={dialog.item && (() => remove(dialog.item!))}
-          onClose={() => setDialog(null)}
+          onClose={() => setDialog(dialog.fromPaste ? { name: 'paste' } : null)}
+        />
+      )}
+      {dialog?.name === 'paste' && (
+        <PasteImport
+          draft={paste}
+          update={setPaste}
+          courses={courses ?? []}
+          today={now.date}
+          left={me && Math.max(0, me.imports.limit - me.imports.used)}
+          onSave={saveImport}
+          onManual={() => setDialog({ name: 'item', fromPaste: true })}
+          onClose={closePaste}
         />
       )}
       {dialog?.name === 'settings' && (

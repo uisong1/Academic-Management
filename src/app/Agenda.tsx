@@ -44,7 +44,7 @@ function NextExam({ item, today, onOpen }: { item: Item; today: string; onOpen: 
   );
 }
 
-interface RowActions {
+export interface RowActions {
   today: string;
   onOpen: (item: Item) => void;
   onToggle: (item: Item) => void;
@@ -82,7 +82,7 @@ function Row({ item, today, onOpen, onToggle }: RowActions & { item: Item }) {
   );
 }
 
-const Rows = ({ items, ...actions }: RowActions & { items: Item[] }) => (
+export const Rows = ({ items, ...actions }: RowActions & { items: Item[] }) => (
   <ul className="rows">
     {items.map((item) => (
       <Row key={item.id} item={item} {...actions} />
@@ -102,7 +102,15 @@ function Folded({ title, items, ...actions }: RowActions & { title: string; item
   );
 }
 
-export function Agenda({ agenda, ...actions }: RowActions & { agenda: AgendaData }) {
+export function Agenda({
+  agenda,
+  left,
+  ...actions
+}: RowActions & {
+  agenda: AgendaData;
+  /** 비었을 때 "남은 …"에 이어 쓸 말 */
+  left: string;
+}) {
   const { nextExam } = agenda;
   // 다음 시험은 위에 크게 보이므로 목록에서 한 번 더 보여 주지 않는다.
   const groups = [
@@ -127,7 +135,7 @@ export function Agenda({ agenda, ...actions }: RowActions & { agenda: AgendaData
             <Rows items={items} {...actions} />
           </section>
         ))}
-        {shown.length === 0 && <p className="quiet">{nextExam ? '다른 일정은 없어요.' : '남은 일정이 없어요.'}</p>}
+        {shown.length === 0 && <p className="quiet">{nextExam ? '다른 일정은 없어요.' : `남은 ${left} 없어요.`}</p>}
         <Folded title="완료한 과제" items={agenda.done} {...actions} />
         <Folded title="지난 시험" items={agenda.pastExams} {...actions} />
       </div>

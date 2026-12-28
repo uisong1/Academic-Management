@@ -143,6 +143,7 @@ main.home {
   cursor: default;
 }
 
+.button.text:disabled,
 .button.text[aria-disabled='true'] {
   border-color: transparent;
   background: transparent;
@@ -519,6 +520,10 @@ legend {
   background: var(--paper);
 }
 
+.modal-foot[hidden] {
+  display: none;
+}
+
 /* 초점이 간 칸이 위아래 고정 줄에 가리지 않게 한다. */
 .modal {
   scroll-padding: 4.5rem 0 6rem;
@@ -651,6 +656,343 @@ legend {
   overflow-wrap: anywhere;
 }
 
+/* 거르기와 보기 */
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.choice {
+  display: flex;
+  gap: 1rem;
+}
+
+.choice button {
+  min-width: 44px;
+  min-height: 48px;
+  margin-bottom: -1px;
+  padding: 0;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.choice button:hover {
+  color: var(--ink);
+}
+
+.choice button[aria-pressed='true'] {
+  border-bottom-color: var(--ink);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.clash {
+  margin: 1rem 0 0;
+  color: var(--exam);
+  font-weight: 700;
+}
+
+.clash + .clash {
+  margin-top: 0;
+}
+
+/* 달력 */
+.month-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 1rem 0 0.5rem;
+}
+
+.month-head h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  white-space: nowrap;
+}
+
+.month-head .actions {
+  flex-wrap: nowrap;
+  gap: 0.5rem;
+}
+
+.month {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.month th {
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--rule-strong);
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.month td {
+  height: 4.75rem;
+  padding: 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+.month td + td {
+  border-left: 1px solid var(--rule);
+}
+
+.month button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  min-height: 4.75rem;
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.month button:hover {
+  background: #f1eee3;
+}
+
+.month button:focus-visible {
+  position: relative;
+  outline-offset: -3px;
+}
+
+.month button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+.day {
+  min-width: 1.625rem;
+  margin-bottom: 0.125rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.625rem;
+}
+
+td [aria-current='date'] .day {
+  border-radius: 4px;
+  background: var(--ink);
+  color: #fff;
+  font-weight: 700;
+}
+
+.outside .day {
+  color: var(--muted);
+}
+
+.count {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+
+.count.exam {
+  color: var(--exam);
+}
+
+.count.assignment {
+  color: var(--assignment);
+}
+
+.count.finished {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.day-items {
+  margin-top: 1.5rem;
+}
+
+.day-items h2 {
+  margin: 0 0 0.375rem;
+  font-size: 1.125rem;
+}
+
+/* 붙여넣기 */
+.notice-text {
+  max-height: 60dvh;
+}
+
+.review-fields {
+  display: grid;
+  gap: 1.25rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.review-head {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+}
+
+.source-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1rem;
+  width: 100%;
+}
+
+.source[open] {
+  width: 100%;
+}
+
+.source summary {
+  display: list-item;
+  min-height: 44px;
+  padding: 0.5rem 0;
+  cursor: pointer;
+}
+
+.modal-body .source-text {
+  max-height: 15rem;
+  overflow: auto;
+  padding: 0.5rem 0 0.5rem 0.875rem;
+  border-left: 2px solid var(--rule-strong);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.review {
+  display: block;
+}
+
+.review .what {
+  position: relative;
+  width: 100%;
+  padding-right: 3.75rem;
+}
+
+.review:not(.exam, .assignment) .kind,
+.review .meta,
+.review-head p,
+.modal-foot p:not(.hint),
+.limit p,
+.review .doubt p {
+  color: var(--ink);
+}
+
+.read-when {
+  margin-left: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.review .toggle {
+  position: absolute;
+  top: 0.75rem;
+  right: 0;
+  text-decoration: underline;
+  text-decoration-color: var(--rule-strong);
+  text-underline-offset: 0.25em;
+}
+
+.review .title {
+  font-size: 1rem;
+}
+
+.review .details {
+  color: var(--muted);
+  -webkit-line-clamp: 1;
+}
+
+.review .doubt {
+  padding-bottom: 0.625rem;
+}
+
+.review .doubt p {
+  line-height: 1.5;
+}
+
+.review .doubt p strong {
+  padding: 0.0625rem 0.25rem;
+  background: var(--ink);
+  color: #fff;
+  font-size: 0.875rem;
+}
+
+.review .doubt .actions {
+  margin-top: 0.375rem;
+}
+
+.row-fields {
+  display: grid;
+  gap: 1.125rem;
+  padding: 1rem 0 1.5rem;
+  border-top: 1px solid var(--rule);
+}
+
+.row-fields[hidden] {
+  display: none;
+}
+
+.row.removed {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.row.removed p span {
+  text-decoration: line-through;
+}
+
+.modal-body .skipped {
+  margin-top: 0;
+}
+
+.skipped ul {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.skipped li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1rem;
+  border-top: 1px solid var(--rule);
+}
+
+.save-rows {
+  flex-wrap: nowrap;
+}
+
+.save-rows .button {
+  flex: none;
+}
+
+.save-rows p {
+  line-height: 1.45;
+}
+
+.limit {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+}
+
+@media (max-width: 39.99rem) {
+  .today .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+}
+
 @media (min-width: 40rem) {
   .modal {
     width: 32rem;
@@ -664,6 +1006,12 @@ legend {
 @media (min-width: 56rem) {
   main.home {
     padding-top: 1.5rem;
+  }
+
+  .calendar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 21rem;
+    gap: 3rem;
   }
 
   .agenda:has(.next-exam) {

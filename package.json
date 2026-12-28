@@ -10,7 +10,8 @@
     "build": "astro build",
     "preview": "npm run build && wrangler pages dev",
     "typecheck": "astro check && tsc -p functions/tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "node e2e/flow.mjs"
   },
   "dependencies": {
     "@astrojs/react": "^7.1.11",
