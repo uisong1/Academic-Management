@@ -1,4 +1,5 @@
 import { type Unit, within } from './types';
+import { type LeftOut } from './skipped';
 import { mask, normalize } from './normalise';
 import { findTimes } from './times';
 import { type Clock, findDates, mergeDates } from './dates';
@@ -9,6 +10,8 @@ import { CHANGED_DOC, CHANGED_LINE, findCues, HARMLESS_CHANGE } from './cues';
 interface Doc {
   units: Unit[];
   changed: boolean;
+  /** 작성일이거나 바뀌기 전이라 뺀 날짜 */
+  removed: LeftOut[];
 }
 
 function split(text: string, from: number, re: RegExp, holes: string): number[] {
@@ -31,6 +34,7 @@ const META_AFTER = /^\s?(?:작성|등록(?!금)|게시)/;
 /** keepOld: 바뀌기 전 날짜로 보이는 것도 남긴다. */
 export function readDoc(source: string, clock: Clock, keepOld: boolean): Doc {
   const units: Unit[] = [];
+  const removed: LeftOut[] = [];
   let block = 0;
   let sentence = 0;
   const lines = normalize(source).split('\n');
@@ -72,6 +76,7 @@ export function readDoc(source: string, clock: Clock, keepOld: boolean): Doc {
       const old = !keepOld && lineChanged && (OLD_BEFORE.test(before) || (replaced && isOld(s)));
       if (meta || old) {
         gone.add(s.x);
+        removed.push({ line: lineNo, start: s.x.start, end: s.x.end });
         if (s.own) gone.add(s.own);
       }
     }
@@ -109,5 +114,5 @@ export function readDoc(source: string, clock: Clock, keepOld: boolean): Doc {
       for (let j = 0; j + 1 < chunks.length; j++) make(chunks[j]!, chunks[j + 1]!);
     }
   });
-  return { units, changed };
+  return { units, changed, removed };
 }

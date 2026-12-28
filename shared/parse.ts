@@ -9,6 +9,7 @@
 // tests/parse.test.ts가 1만 자와 4만 자의 시간을 견준다.
 //
 // 안쪽 구현은 parse/에 있다: normalise, times, dates, cues, units(단위 나누기), topics(날짜의 임자와 취소),
-// details(장소, 범위, 제목), candidates(종류, 날짜, 시각, 제목 고르기), merge(겹친 후보 합치기).
+// details(장소, 범위, 제목), candidates(종류, 날짜, 시각, 제목 고르기), merge(겹친 후보 합치기),
+// skipped(넣지 않은 날짜의 원문 줄).
 export type { Candidate } from './parse/types';
-export { parseNotice } from './parse/candidates';
+export { parseNotice, readNotice } from './parse/candidates';

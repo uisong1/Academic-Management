@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { weekday } from '../shared/kst';
-import { parseNotice, type Candidate } from '../shared/parse';
+import { parseNotice, readNotice, type Candidate } from '../shared/parse';
 import { notices, type Expected } from './fixtures/notices';
 
 const same = (c: Candidate, e: Expected) => c.kind === e.kind && c.date === e.date;
@@ -113,6 +113,55 @@ describe('값의 모양', () => {
   });
 });
 
+describe('넣지 않은 날짜', () => {
+  const T = '2026-10-13';
+  const skipped = (text: string) => readNotice(text, T).skipped;
+  it('일정이 아니라고 본 날짜가 있는 줄을 돌려준다', () => {
+    const line = '시험 범위는 10/16(금)에 알려드리겠습니다.';
+    expect(readNotice(line, T)).toEqual({ items: [], skipped: [line] });
+  });
+  it.each([
+    '중간고사 10/20(화) 15:00',
+    '자료구조 중간고사\n일시: 10월 20일 화요일 15:00\n장소: 정보관 101호',
+    '과제 문의는 010-1020-1123 또는 02-820-1020으로 주세요.',
+    '퀴즈 1 점수는 13/40, 퀴즈 2 점수는 8/10점입니다.',
+    '중간고사 점수 18/20, 과제 점수 8/10',
+    '',
+  ])('일정만 있거나 날짜가 아니면 비어 있다: %j', (text) => {
+    expect(skipped(text)).toEqual([]);
+  });
+  it('원문 그대로, 앞뒤 빈칸 없이, 나온 순서로, 겹치지 않게 돌려준다', () => {
+    const text = '  📌 시험 범위는 １０／１６（금）에 알려드리겠습니다.  \r\n중간고사 10/20(화) 15:00\r\n10/30(금)은 휴강입니다.\n10/30(금)은 휴강입니다.\n작성일: 2026.10.12';
+    const got = readNotice(text, T);
+    expect(got.items).toHaveLength(1);
+    expect(got.skipped).toEqual(['📌 시험 범위는 １０／１６（금）에 알려드리겠습니다.', '10/30(금)은 휴강입니다.', '작성일: 2026.10.12']);
+  });
+  it('바뀌기 전 날짜와 요일만 적힌 마감도 남긴다', () => {
+    expect(skipped('시험이 10/20에서 10/27로 변경되었습니다')).toEqual(['시험이 10/20에서 10/27로 변경되었습니다']);
+    expect(skipped('중간고사 10/20(화) 15:00\n금요일까지 읽어 오세요')).toEqual(['금요일까지 읽어 오세요']);
+  });
+  it('긴 줄은 120자까지만, 날짜가 보이게 자른다', () => {
+    const head = skipped(`시험 범위는 10/16(금)에 알려드리겠습니다. ${'감사합니다. '.repeat(30)}`);
+    expect(head).toHaveLength(1);
+    expect(head[0]).toHaveLength(120);
+    const far = skipped(`${'안녕하세요 여러분. '.repeat(30)}시험 범위는 10/16(금)에 알려드리겠습니다.`);
+    expect(far).toHaveLength(1);
+    expect(far[0]!.length).toBeLessThanOrEqual(120);
+    expect(far[0]).toContain('10/16(금)');
+  });
+  it.each(notices)('모든 날짜는 일정이나 넣지 않은 줄 가운데 한 곳에 있다: $name', (n) => {
+    const { items, skipped: lines } = readNotice(n.text, n.today);
+    expect(items).toEqual(parseNotice(n.text, n.today));
+    // 메신저가 넣은 날짜 줄은 읽지 않는다.
+    const seen = n.text.normalize('NFKC').replace(/^-{3,}.*$/gm, '').matchAll(/(?<![\d/.-])(\d{1,2})(?:\/|월 )(\d{1,2})(?=일|\([일월화수목금토]\))/g);
+    for (const m of seen) {
+      const md = `${m[1]!.padStart(2, '0')}-${m[2]!.padStart(2, '0')}`;
+      const kept = items.some((c) => c.date === null || c.date.endsWith(md)) || lines.some((l) => l.normalize('NFKC').includes(m[0]));
+      expect(kept, `${m[0]}이 사라짐: ${JSON.stringify(lines)}`).toBe(true);
+    }
+  });
+});
+
 describe('긴 글', () => {
   const long = (unit: string) => unit.repeat(Math.ceil(10_000 / unit.length)).slice(0, 10_000);
   it.each([
@@ -132,22 +181,24 @@ describe('긴 글', () => {
     expect(performance.now() - start).toBeLessThan(200);
   });
 
-  // 길이가 4배일 때 제곱 시간이면 16배가 된다. 측정 흔들림을 줄이려고 가장 빠른 값을 견준다.
+  // 길이가 4배일 때 제곱 시간이면 16배가 된다. 넘었을 때만 다시 재서 가장 빠른 값을 견준다.
   it.each(['10월 ', '변경 10/20에서 ', '10/20 ', '시험 10/20 15:00 ', '과제 10/20 15:00, ', '10/20\n', '시험 범위는 10/20 ', '시험은 없고 ', '시험 '])(
     '글이 4배 길어져도 시간이 제곱으로 늘지 않는다: %j',
     (unit) => {
-      const best = (n: number): number => {
-        const text = unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
-        let min = Infinity;
-        for (let i = 0; i < 4; i++) {
-          const start = performance.now();
-          parseNotice(text, '2026-10-13');
-          min = Math.min(min, performance.now() - start);
-        }
-        return min;
+      const [short, large4] = [10_000, 40_000].map((n) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n)) as [string, string];
+      const measure = (text: string): number => {
+        const start = performance.now();
+        parseNotice(text, '2026-10-13');
+        return performance.now() - start;
       };
-      const small = best(10_000);
-      const large = best(40_000);
+      parseNotice(short.slice(0, 500), '2026-10-13');
+      let small = measure(short);
+      let large = measure(large4);
+      // 한 번에 통과하면 끝낸다. 다른 일 때문에 느려졌을 수 있을 때만 다시 잰다.
+      for (let i = 0; i < 3 && large >= Math.max(small, 5) * 9; i++) {
+        small = Math.min(small, measure(short));
+        large = Math.min(large, measure(large4));
+      }
       console.log(`${JSON.stringify(unit)} 1만 자 ${small.toFixed(0)}ms, 4만 자 ${large.toFixed(0)}ms`);
       expect(large).toBeLessThan(Math.max(small, 5) * 9);
     },
