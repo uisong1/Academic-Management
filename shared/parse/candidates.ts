@@ -6,8 +6,9 @@ import {
   RE_PLACE, RE_SCOPE, SHARED, spotsOf, SUSPICIOUS, UNSURE, UNSURE_DOC, WEAK_EXAM, WEAK_WORK,
 } from './cues';
 import { NEW_AFTER, readDoc } from './units';
-import { cancelledKinds, ownDates, titleOwnsDate, withoutAsides } from './topics';
+import { askedDates, cancelledKinds, ownDates, titleOwnsDate, withoutAsides } from './topics';
 import { details, phrase, rowName } from './details';
+import { type LeftOut, leftOut, skippedLines } from './skipped';
 import { FILLER, finish, type Item } from './merge';
 
 type Flag = (when: unknown, message: string) => void;
@@ -85,9 +86,21 @@ function group(units: Unit[]): Group {
   };
 }
 
-export function parseNotice(text: string, today: string): Candidate[] {
-  const scan = survey(text, today);
-  if (scan === null) return [];
+export interface Reading {
+  items: Candidate[];
+  /** 날짜는 읽었지만 시험이나 마감이 아니라고 본 줄. 원문 그대로, 나온 순서대로, 겹치지 않게 담는다. */
+  skipped: string[];
+}
+
+export const parseNotice = (text: string, today: string): Candidate[] => readNotice(text, today).items;
+
+export function readNotice(text: string, today: string): Reading {
+  const left: LeftOut[] = [];
+  const scan = survey(text, today, left);
+  return { items: scan === null ? [] : collect(scan), skipped: skippedLines(text, left) };
+}
+
+function collect(scan: Scan): Candidate[] {
   // 날짜마다 후보를 만든다. 위에서 아래로 가며 가장 가까운 제목을 기억한다.
   const items: Item[] = [];
   const trail: Trail = { heading: null, headingBlocks: new Set(), headingBlock: -1, ownBetween: false, last: null, datedBlock: -1, since: [] };
@@ -111,7 +124,7 @@ export function parseNotice(text: string, today: string): Candidate[] {
 
 // ── 글 전체를 한 번 훑기 ──────────────────────────────────────────────
 
-function survey(text: string, today: string): Scan | null {
+function survey(text: string, today: string, left: LeftOut[]): Scan | null {
   const years = new Set<number>();
   let schoolYear: number | null = null;
   for (const m of text.matchAll(/(?<!\d)(20\d{2})\s?(학년도|년\s?\d\s?학기|-\d\s?학기|년)?/g)) {
@@ -121,18 +134,22 @@ function survey(text: string, today: string): Scan | null {
   }
 
   const clock = { today, schoolYear };
-  let { units, changed } = readDoc(text, clock, false);
+  let { units, changed, removed } = readDoc(text, clock, false);
   // 바뀌기 전 날짜를 빼고 나니 남는 날짜가 없으면, 일정을 잃지 않도록 다시 넣고 확인을 받는다.
   if (!units.some((u) => u.dates.some((d) => !d.weak))) {
     const again = readDoc(text, clock, true);
     if (again.units.some((u) => u.dates.some((d) => !d.weak))) {
       units = again.units;
+      removed = again.removed;
       changed = true;
     }
   }
+  left.push(...removed);
   if (!units.some((u) => u.dates.length > 0)) return null;
 
+  const read = units.filter((u) => u.dates.length > 0).map((u) => ({ u, dates: u.dates }));
   const spareDays = dropDates(units);
+  left.push(...leftOut(read));
   const active = units.filter((u) => !u.dropped);
   const whole = group(active);
   if (whole.dates === 0) return null;
@@ -185,8 +202,11 @@ function dropDates(units: Unit[]): Map<number, number[]> {
     if (u.dates.length === 0) continue;
     const without = u.rest.replace(NOT_EVENT, ' ');
     const cues = findCues(without);
-    if (cues.length === 0 && (without !== u.rest || NOT_EVENT_WORDS.test(u.rest))) u.dropped = true;
-    if (u.dropped) continue;
+    if (cues.length === 0 && (without !== u.rest || NOT_EVENT_WORDS.test(u.rest))) {
+      u.dates = askedDates(u);
+      if (u.dates.length === 0) u.dropped = true;
+      continue;
+    }
     u.dates = ownDates(u);
     if (u.dates.length === 0) u.dropped = true;
   }

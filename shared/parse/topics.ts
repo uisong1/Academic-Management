@@ -14,6 +14,8 @@ const EVENT_WORD = '중간고사|기말고사|쪽지\\s?시험|시험|고사|퀴
 const OTHER_NOUN =
   '질의\\s?응답|질문|질의|문의|Q\\s?&\\s?A|채점|해설|결과|성적|신청|접수|편성|구성|배정|피드백|면담|상담|설명회|특강|모범\\s?답안|정답|이의|후기|리뷰|복습|오류|투표|설문';
 // 시험·과제에 딸린 것. 날짜가 일정일 수도 있어서 뒤에 오는 말까지 본다.
+// 학생이 낼 수 없는 것. 뒤에 "올려 주세요"가 와도 과제의 마감이 아니다. 여기 없는 말(결과, 후기, 설문 …)은 낼 수도 있다.
+const NEVER_HANDED = '질의\\s?응답|질문|질의|문의|Q\\s?&\\s?A|채점|성적|신청|접수|편성|구성|배정|면담|상담|설명회|특강|이의|오류';
 const PART_NOUN =
   '범위|장소|강의실|고사장|주제|내용|방식|방법|형식|형태|준비물|점수|배점|비율|반영|(?<!발표\\s?)자료|문제|유형|기준|규정|대상|좌석|유의\\s?사항|주의\\s?사항|계획|난이도|제목|분량|목록|명단|공지(?=[은는이가을를])|안내(?=[은는이가을를])';
 const NOUN_END = `(?:들|일)?(?=[은는이가을를도의]|\\s|:|에\\s|만|까지|[)\\]]|\\u0001|$)(?!\\s?(?:중간고사|기말고사|시험|퀴즈|과제|숙제|레포트|리포트|보고서|및|와|과|·)(?![가-힣]*\\s?(?:후|뒤)))`;
@@ -26,12 +28,16 @@ const RE_ATTRIBUTE = new RegExp(
 const RE_ABOUT = /^물?\s?#?\d{0,2}(?:차|번)?\s?(?:(?:에|와|과)?\s?(?:관련|관한|대한|대해|관해)|[을를]\s?위(?:한|해))/;
 /** 제목 아래 줄에서 날짜 바로 앞의 이름씨: "질문은 10/19까지", "주제 선정: 10/16" */
 const RE_ROW_NOUN = new RegExp(`(?:${OTHER_NOUN}|${PART_NOUN})(?:\\s[가-힣]{1,3})?\\s?[은는이가을를도]?\\s?:?\\s?$`, 'i');
-const RE_OTHER_TOPIC = new RegExp(`(?:${OTHER_NOUN})[은는]\\s?$`, 'i');
+const RE_PART = new RegExp(`^(?:${PART_NOUN})$`);
+const RE_NEVER = new RegExp(`(?:${NEVER_HANDED})(?:들|일)?$`, 'i');
+const RE_OTHER_TOPIC = new RegExp(`(${OTHER_NOUN})[은는]\\s?$`, 'i');
 
 interface Attribute {
   /** 단위 안에서 이름씨가 끝나는 자리 */
   end: number;
   other: boolean;
+  /** 이름씨 자체. "결과", "범위" */
+  noun: string;
   about: boolean;
 }
 
@@ -40,9 +46,9 @@ function attributeOf(rest: string, cue: Cue): Attribute | null {
   const from = cue.at + cue.word.length;
   const next = rest.slice(from, from + 40);
   const m = RE_ATTRIBUTE.exec(next);
-  if (m) return { end: from + m[0].length, other: m[2] !== undefined, about: m[1] !== undefined };
+  if (m) return { end: from + m[0].length, other: m[2] !== undefined, noun: m[2] ?? m[3]!, about: m[1] !== undefined };
   const about = RE_ABOUT.exec(next);
-  return about ? { end: from + about[0].length, other: false, about: true } : null;
+  return about ? { end: from + about[0].length, other: false, noun: '', about: true } : null;
 }
 
 const strongest = (cues: Cue[]): Cue[] => (cues.some((c) => !c.generic) ? cues.filter((c) => !c.generic) : cues);
@@ -53,18 +59,36 @@ const DO = '(?:합니다|합시다|해요|해\\s?[주오야]|하겠|하세|하�
 const HAPPEN = `(?:진행|실시|시행|시작|개최|예정|응시|참석)|^\\s?확정|(?<![가-힣])${DO}|(?:시험|고사|퀴즈|과제|숙제|레포트|리포트|보고서|마감|제출|예정)\\s?(?:이|가|은|는|도)?\\s?있|^\\s?(?:에|에도|까지)?\\s?있|으?로\\s?(?:확정|결정|정해|정했|정하|잡|공지|안내)|잊지|챙기|기억`;
 const TAKE_EXAM = new RegExp(`(?<![가-힣])(?:보(?:고(?!서)|[며는세면러기니려시도]|겠|았)|봅|봐|볼(?=\\s|게|거)|본(?=다|\\s|대)|봄$|치[르릅러며는세기룹]|치고|칩|칠(?=\\s|게)|친다|쳐)|(?:시험|고사|퀴즈)[을를]?\\s?(?:보|봅|봐|볼|본|치|칩|칠)|열립|열려|열릴|오세|와\\s?주`);
 const HAND_IN = new RegExp(
-  `제출|마감|까지\\s?가능|(?<![가-힣])내(?:\\s?(?:주세|주시|주십|주면|야)|[세시셔면고기도라는])|까지[^\u0001]{0,20}(?<![가-힣])(?:냅|낼|내겠)|업로드|올려(?!\\s?(?:두|드|놓))|올리(?:세|시|면|기|도록)|보내\\s?(?:주|야|세|시)|전송|완성|작성|풀어|풀고|가져|받습|받아|받음|받을|끝내|마쳐|마치세|지켜|까지(?:\\s\\S{1,12}(?:로|에|에서))?\\s?(?:꼭\\s?|반드시\\s?)?(?:부탁|바랍)`,
+  `제출|마감|까지\\s?가능|(?<![가-힣])내(?:\\s?(?:주세|주시|주십|주면|야)|[세시셔면고기도라는])|까지[^\u0001]{0,20}(?<![가-힣])(?:냅|낼|내겠)|업로드|푸시|커밋|올려(?!\\s?(?:두|드|놓))|올리(?:세|시|면|기|고|도록)|보내\\s?(?:주|야|세|시)|전송|완성|작성|풀어|풀고|가져|받습|받아|받음|받을|끝내|마쳐|마치세|지켜|까지(?:\\s\\S{1,12}(?:로|에|에서))?\\s?(?:꼭\\s?|반드시\\s?)?(?:부탁|바랍)`,
 );
+/** 글쓴이가 하겠다는 말이거나 저절로 되는 일. 학생에게 내라는 말이 아니다. */
+const PROMISE = /(?<!받)겠|(?<!부탁\s?)(?:드리|드립|드려|드릴)|게요|[가-힣]\s?예정|(?<![면야]\s?)[되됩될돼]|받을\s?수|받아\s?가|가져\s?가|(?:공개|발표|게시|공지)(?:한다|합니다|해요)|나옵|나와|올라|올려\s?(?:두|둡|놓)(?!\s?세요)|올립니다/;
+const REQUEST = /(?:[면야]\s?(?:됩|돼|된|합|해)|주세요|주십시오|주시기|주셔야|주시면|줘|하세요|하십시오|하시기|할\s?것|해야|바랍니다|바라요|부탁)/;
+/** 부탁이지만 결과물을 내는 일이 아닌 것 */
+const NOT_HANDING = /알려|말씀|정해|정하|골라|고르|선택|확인|참고|읽어|예습|복습|신청|연락|문의|질문/;
+const HANDS_IN = new RegExp(HAND_IN);
 const HAPPENS = new RegExp(HAPPEN);
 /** 알리거나 나눠 주는 말로 끝나면 시험을 보거나 과제를 내는 날이 아니다. */
 const TELLS = /(?:알려|알리|알릴|말씀|다룹|다뤄|다루|보여)[가-힣]*(?:\s?[가-힣]{1,6})?$/;
 /** 서술격 조사 "입니다" 앞에 와도 일정의 뜻이 그대로인 말 */
-const COPULA = /^(?:[\u0001\s,()~]|까지|부터|에서|에|로|시작|진행|예정|마감|제출|필수|기한|종료|대면|비대면|온라인|오프라인|필기|실기|서술형|객관식|오픈\s?북|이|시험|중간고사|기말고사|고사|퀴즈|과제물?|숙제|레포트|리포트|보고서|일|날|\d)*(?:입니다|이에요|예요|에요|이다|임|이래요?|이고|이며|이라고\S*|였\S*|이었\S*)/;
+const COPULA = /^(?:[\u0001\s,()~]|장소[는은]|까지|부터|에서|에|로|시작|진행|예정|마감|제출|필수|기한|종료|대면|비대면|온라인|오프라인|필기|실기|서술형|객관식|오픈\s?북|이|시험|중간고사|기말고사|고사|퀴즈|과제물?|숙제|레포트|리포트|보고서|일|날|\d)*(?:입니다|이에요|예요|에요|이다|임|이래요?|이고|이며|이라고\S*|였\S*|이었\S*)/;
 const DECIDE = /확정|결정|정하|정합|정할|공지|안내|발표|알려|알리|공개/;
 const COVERED = /수업|강의|배운|배울|진도|내용|분량|까지/;
 // 일정 자체를 가리키는 말이라 주어로 와도 괜찮다.
 const SCHEDULE = /(?:일시|일정|일자|날짜|시간|시각|기간|기한|마감일?|제출일?|시험일|요일|장소|강의실|때|날|[\u0001)\]]|\d(?:차|번|반|분반)?)$/;
 const RE_SUBJECT = /(?:^|\s)([^\s\u0001]{1,12}?)(?:은|는|이|가)(?=\s)/g;
+
+/** "보내 주시면 확인하겠습니다"는 앞부분이 부탁이므로 글쓴이의 약속으로 보지 않는다. */
+function promises(spoken: string): boolean {
+  const first = spoken.split(/(?<=[가-힣](?:면|야|요))\s/, 1)[0]!;
+  return PROMISE.test(HANDS_IN.test(first) ? first : spoken);
+}
+
+/** 날짜 뒤의 말이 그날까지 무언가를 내라는 부탁인가 */
+function asksHandIn(spoken: string): boolean {
+  if (promises(spoken)) return false;
+  return HANDS_IN.test(spoken) || (REQUEST.test(spoken) && !NOT_HANDING.test(spoken));
+}
 
 type Verdict = 'event' | 'doubt' | 'other';
 
@@ -76,6 +100,28 @@ function clausesOf(u: Unit): { start: number }[] {
     clauseCache.set(u, cuts);
   }
   return cuts;
+}
+
+/** 제출물일 수 있는 이름씨. "과제 자료를 보내 주세요"의 자료는 과제 자체다. */
+const DELIVERABLE = /^(?:자료|파일|결과물|완성본|수정본|최종본)$/;
+
+/**
+ * 다른 일의 날짜로 보이지만 버리기에는 불확실한가.
+ * 내라는 부탁이 뒤에 있으면 마감일 수 있고, 다음 절이 "바로 시작합니다"처럼 시험을 말하면 시험 날짜일 수 있다.
+ */
+function mayMatter(u: Unit, noun: string, gap: string, spoken: string, to: number): boolean {
+  const asked = asksHandIn(spoken);
+  // "과제 질문은 …까지 올려 주세요"는 빼지만 "과제 채점 기준 확인하고 …까지 올려 주세요"는 과제를 내라는 말이다.
+  const never = RE_NEVER.test(noun) && !/(?:[아어여해]서|[가-힣]고|하여|[가-힣]해|며)\s*$/.test(gap);
+  if (asked && !never) return true;
+  // 낼 수도 있는 것에 "까지"가 붙었으면, 글쓴이가 하겠다거나 읽어 보라는 말이 분명할 때만 버린다.
+  if (!never && !RE_PART.test(noun) && /^\s?까지/.test(spoken) && !promises(spoken) && !(REQUEST.test(spoken) && NOT_HANDING.test(spoken))) return true;
+  if (to >= u.rest.length) return false;
+  const cuts = clausesOf(u);
+  const following = u.rest.slice(to, Math.min(cuts[lowerBound(cuts, to + 1)]?.start ?? u.rest.length, to + 80));
+  const next = following.replace(/[\s.!~]+$/, '');
+  if (next.includes(HOLE) || PROMISE.test(next)) return false;
+  return /^\s*(?:바로|곧바로|곧장|즉시|이어서)?\s*(?:시작|진행|응시)/.test(next) || (!never && HANDS_IN.test(next) && REQUEST.test(next));
 }
 
 /** 이 날짜가 시험·마감의 날짜인지(event), 알 수 없는지(doubt), 분명히 다른 일의 날짜인지(other) */
@@ -101,7 +147,8 @@ function judge(u: Unit, d: DateToken): Verdict {
     const subject = [...lead.matchAll(RE_SUBJECT)].at(-1)?.[1];
     if (u.cues.length === 0) {
       // 제목이 위에 있는 줄. 주어가 과목 이름일 수도, "뒤풀이는"처럼 다른 일일 수도 있다.
-      if (RE_OTHER_TOPIC.test(lead) && PREDICATE.test(spoken)) return 'other';
+      const topic = PREDICATE.test(spoken) ? RE_OTHER_TOPIC.exec(lead)?.[1] : undefined;
+      if (topic) return mayMatter(u, topic, '', spoken, to) ? 'doubt' : 'other';
       if (!happens || (!/\d/.test(lead) && RE_ROW_NOUN.test(lead))) return 'doubt';
       const known = !subject || SCHEDULE.test(subject) || /중간|기말/.test(subject);
       return known || !PREDICATE.test(spoken) || COPULA.test(spoken) || TAKE_EXAM.test(spoken) || HAND_IN.test(spoken) ? 'event' : 'doubt';
@@ -111,12 +158,13 @@ function judge(u: Unit, d: DateToken): Verdict {
     return happens && !around.every((a) => a?.other) ? 'event' : 'doubt';
   }
 
+  const handsWork = kinds.size === 1 && kinds.has('assignment') && HANDS_IN.test(spoken) && REQUEST.test(spoken) && !promises(spoken);
   const attributes = cues.map((c) => attributeOf(u.rest, c));
   if (attributes.some((a) => a === null)) {
     // "시험 총평은 10/28에 하겠습니다"처럼 단서 뒤에 다른 주어가 이어지면 그 말의 날짜다.
     const cue = cues.filter((c) => c.at < at).at(-1);
     const subject = cue && [...u.rest.slice(cue.at + cue.word.length, at).matchAll(RE_SUBJECT)].at(-1)?.[1];
-    const named = kinds.has('assignment') && findCues(tail).some((c) => c.generic);
+    const named = kinds.has('assignment') && (findCues(tail).some((c) => c.generic) || (handsWork && subject !== undefined && DELIVERABLE.test(subject)));
     if (happens && (!subject || SCHEDULE.test(subject) || named)) return 'event';
     // "시험 날짜는 10/16에 공지합니다"
     const about = u.rest.slice(from, at);
@@ -127,13 +175,18 @@ function judge(u: Unit, d: DateToken): Verdict {
   const gap = forward ? u.rest.slice(a.end, at) : u.rest.slice(a.end, to);
   const joined = gap.replace(/^\s?(?:[은는이가을를도의:]|에\s)?[\s,]*/, '');
   const handedIn = findCues(tail).some((c) => c.generic);
-  if (a.other) return !handedIn && !/,/.test(gap) && (forward || /^\s?(?:에|까지|부터)/.test(spoken)) ? 'other' : 'doubt';
+  const drop = (): Verdict => (mayMatter(u, a.noun, forward ? gap : '', spoken, to) ? 'doubt' : 'other');
+  if (a.other) return !handedIn && !/,/.test(gap) && (forward || /^\s?(?:에|까지|부터)/.test(spoken)) ? drop() : 'doubt';
   if (a.about) return 'doubt';
+  // "과제 자료는 …까지 보내 주세요", "과제 주제는 자유롭게 정해 …까지 보내 주세요"에서 내는 것은 과제다.
+  if (forward && handsWork) {
+    if ((DELIVERABLE.test(a.noun) && joined === '') || /^자유(?:롭게|로)\s/.test(joined)) return 'event';
+  }
   // "범위는 1~6장, 10/22 15:00"처럼 딸린 말의 값이 이미 나왔으면 날짜는 시험의 것이다.
   if (/\d/.test(joined) || RE_PLACE.test(joined) || /[가-힣a-z]{2}[^,]*,/i.test(joined)) return happens ? 'event' : 'doubt';
   if (handedIn) return 'doubt';
   const covered = forward && /범위[은는이가:\s]*$/.test(u.rest.slice(from, at)) && COVERED.test(spoken) && !spoken.includes(HOLE);
-  return covered || (PREDICATE.test(spoken) && !happens) ? 'other' : 'doubt';
+  return covered || (PREDICATE.test(spoken) && !happens) ? drop() : 'doubt';
 }
 
 function lowerCue(cues: Cue[], at: number): number {
@@ -156,6 +209,21 @@ function predicateFits(spoken: string, kinds: Set<Kind>): boolean {
   if (TELLS.test(spoken)) return false;
   const unknown = kinds.size === 0;
   return HAPPENS.test(plan) || ((unknown || kinds.has('exam')) && TAKE_EXAM.test(plan)) || ((unknown || kinds.has('assignment')) && HAND_IN.test(plan));
+}
+
+/** 공개, 휴강 같은 말만 있는 단위에서도 무언가를 내라고 부탁한 날짜는 표시를 달아 남긴다. */
+export function askedDates(u: Unit): DateToken[] {
+  const cuts = clausesOf(u);
+  return u.dates.filter((d) => {
+    const at = d.start - u.at;
+    const end = (d.to ?? d).end - u.at;
+    const from = Math.max(cuts[lowerBound(cuts, at + 1) - 1]!.start, at - 60);
+    const to = Math.min(cuts[lowerBound(cuts, end)]?.start ?? u.rest.length, end + 120);
+    const spoken = u.rest.slice(end, to).replace(/[\s,;/.!?~^)]+$/, '');
+    if (!/^[\u0001\s),]*까지/.test(spoken) || !asksHandIn(spoken) || new RegExp(NEVER_HANDED, 'i').test(u.rest.slice(from, at))) return false;
+    d.issues.push(MSG.notEvent);
+    return true;
+  });
 }
 
 /** 다른 일의 날짜는 빼고, 알 수 없는 날짜에는 표시를 남긴다. 남길 날짜를 돌려준다. */
@@ -184,7 +252,7 @@ export function titleOwnsDate(title: Unit, labelled: boolean): boolean {
 // ── 덧붙인 말 ─────────────────────────────────────────────────────────
 
 const ALLOWANCE = new RegExp(
-  '(?:오픈|클로즈드?)\\s?(?:북|노트)(?:\\s?(?:시험|방식))?|(?:사용|지참|반입|참고|소지|휴대|활용)\\s?(?:은|이|도)?\\s?(?:가능|불가|금지|허용)|(?:입실|입장|응시)\\s?(?:은|이)?\\s?(?:불가|금지)|(?:늦|잊|어렵|쉽|길|짧|많|적|복잡하|까다롭)지\\s?않',
+  '(?:오픈|클로즈드?)\\s?(?:북|노트)(?:\\s?(?:시험|방식))?|(?:사용|지참|반입|참고|소지|휴대|활용)\\s?(?:은|이|도)?\\s?(?:가능|불가|금지|허용)|(?<!\\u0001\\s?(?:부터|이후|후|에)?(?:는|에는)?\\s?)(?:입실|입장|응시)\\s?(?:은|이)?\\s?(?:불가|금지)|(?:지각[가-힣]*|늦으면)\\s(?:입실|입장|응시)할\\s?수\\s?없|(?:늦|잊|어렵|쉽|길|짧|많|적|복잡하|까다롭)지\\s?않',
   'g',
 );
 /** 시험·과제 앞에 붙어 본래 일정이 아님을 나타내는 말 */
