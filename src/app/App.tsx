@@ -1,0 +1,72 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { Me } from '../../shared/types';
+import { api, isSignedOut, messageOf } from './api';
+import { AuthScreen } from './AuthScreen';
+import { Home } from './Home';
+import { RecoveryCode } from './RecoveryCode';
+import { Button } from './ui';
+import './app.css';
+
+type Screen =
+  | { name: 'loading' }
+  | { name: 'error'; message: string }
+  | { name: 'auth'; notice?: string }
+  | { name: 'recovery'; code: string }
+  | { name: 'home'; email: string };
+
+export default function App() {
+  const [screen, setScreen] = useState<Screen>({ name: 'loading' });
+
+  const start = useCallback(async () => {
+    setScreen({ name: 'loading' });
+    try {
+      const me = await api<Me>('GET', '/api/me');
+      setScreen({ name: 'home', email: me.user.email });
+    } catch (error) {
+      setScreen(isSignedOut(error) ? { name: 'auth' } : { name: 'error', message: messageOf(error) });
+    }
+  }, []);
+
+  useEffect(() => void start(), [start]);
+
+  switch (screen.name) {
+    case 'loading':
+      return <Loading />;
+    case 'error':
+      return (
+        <main className="narrow">
+          <h1>화면을 열지 못했어요</h1>
+          <p role="alert">{screen.message}</p>
+          <Button look="primary" onClick={start}>
+            다시 시도
+          </Button>
+        </main>
+      );
+    case 'auth':
+      return (
+        <AuthScreen
+          notice={screen.notice}
+          onSignedIn={(code) => (code ? setScreen({ name: 'recovery', code }) : void start())}
+        />
+      );
+    case 'recovery':
+      return <RecoveryCode code={screen.code} onDone={start} />;
+    case 'home':
+      return (
+        <Home
+          key={screen.email}
+          email={screen.email}
+          onSignedOut={(notice) => setScreen({ name: 'auth', notice })}
+          onAccountChanged={(email) => setScreen({ name: 'home', email })}
+        />
+      );
+  }
+}
+
+export function Loading() {
+  return (
+    <main className="narrow">
+      <p role="status">불러오는 중이에요.</p>
+    </main>
+  );
+}

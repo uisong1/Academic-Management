@@ -6,5 +6,5 @@ export default defineConfig({
   site: 'https://academic-management.pages.dev',
   output: 'static',
   outDir: './dist',
-  integrations: [react(), sitemap()],
+  integrations: [react(), sitemap({ filter: (page) => new URL(page).pathname !== '/app/' })],
 });

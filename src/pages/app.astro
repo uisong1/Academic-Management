@@ -1,0 +1,8 @@
+---
+import App from '../app/App';
+import Base from '../layouts/Base.astro';
+---
+<Base title="시험과제 달력" description="시험과 과제 날짜를 급한 순서로 보여 드려요." noindex>
+  <App client:only="react" />
+  <noscript><p>이 화면을 보려면 브라우저에서 자바스크립트를 켜 주세요.</p></noscript>
+</Base>
