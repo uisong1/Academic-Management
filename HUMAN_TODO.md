@@ -50,3 +50,14 @@
 - **통신판매업 신고**: https://www.gov.kr 에서 "통신판매업신고"를 검색합니다. 전년도 거래 50회 미만이거나 간이과세자면 면제될 수 있습니다. 구청에 면제 대상인지 물어보세요.
 - **Polar 실제 계정**: https://polar.sh 에서 가입하고 신원 확인과 정산 계좌 등록을 합니다. 계좌와 신분증은 Polar 화면에만 넣으세요.
 - 부모님의 건강보험 피부양자라면 소득이 생길 때 자격이 바뀌는지 국민건강보험공단 1577-1000에 확인하세요.
+
+## 5. push하면 자동으로 배포되게 하기 (1분, 급하지 않음)
+
+지금은 main에 push해도 Cloudflare가 배포를 시작하지 않습니다. Cloudflare의 GitHub 앱에 이 저장소 권한이 없는 것으로 보입니다. 그동안은 Claude가 배포를 직접 시작하므로 개발은 멈추지 않습니다.
+
+1. https://github.com/settings/installations 를 엽니다.
+2. **Cloudflare Workers and Pages** 옆의 **Configure**를 누릅니다.
+3. **Repository access**가 **Only select repositories**라면 **Select repositories**에서 `Academic-Management`를 추가하고 **Save**를 누릅니다. 이미 들어 있는 저장소는 빼지 마세요.
+4. 프로젝트 대화에 붙여넣을 문구: `Cloudflare에 저장소 권한을 줬어.`
+
+저장소가 이미 들어 있거나 **All repositories**라면 이렇게 적어 주세요: `Cloudflare 권한은 이미 있었어.`

@@ -4,16 +4,25 @@
 
 ## 지금 상태
 
-- 배포 기반: 첫 배포 확인 중
-- 기획(SPEC.md, features.json): 다른 작업에서 진행 중
+- 배포 기반: 완료. https://academic-management.pages.dev 열림. push 자동 배포만 안 됨(HUMAN_TODO.md 5번)
+- 기획(SPEC.md, features.json): 작성됨
 - 제품 기능: 시작 전
 - 공개 가입: 닫힘. 운영자 이름과 문의 이메일이 필요함
 
 ## 다음 작업이 알아야 할 것
 
-- 테이블은 아직 없습니다. SPEC.md가 나온 뒤 `migrations/0001_...sql`부터 만듭니다.
+- 테이블은 아직 없습니다. SPEC.md를 보고 `migrations/0001_...sql`부터 만듭니다.
 - 로그인은 방식만 정했습니다. DECISIONS.md 3번과 4번을 먼저 읽으세요.
 - 랜딩 페이지를 올릴 때 첫 화면의 `noindex`를 빼야 합니다.
+
+### 배포하는 법 (자동 배포가 켜지기 전까지)
+
+1. 테스트, 타입 검사, 빌드를 통과시키고 main에 push합니다.
+2. 1분쯤 뒤 Cloudflare에서 `academic-management`의 배포 목록을 봅니다. 새 커밋의 배포가 이미 있으면 자동 배포가 켜진 것이니 3번은 하지 않습니다.
+3. 없으면 Cloudflare 커넥터의 `execute`로 `POST /accounts/{accountId}/pages/projects/academic-management/deployments`를 부릅니다. 본문은 `FormData`이고 `branch`는 `main`입니다.
+4. 배포 상태가 `deploy: success`가 되면 사이트를 브라우저로 검사합니다.
+
+문서만 바뀐 push는 배포하지 않아도 됩니다.
 
 ## 기록
 
@@ -24,6 +33,8 @@
 - D1 데이터베이스 생성
 - Astro, React, Pages Functions, Vitest 뼈대 작성
 - 로컬 확인: 테스트 3개 통과, 타입 오류 0개, 빌드 통과, 로컬 서버에서 `/` 200, `/api/health` 200(DB 연결됨), 없는 주소 404
+- 배포본 확인(커밋 `d97528f`): 만든 쪽과 다른 검사 담당이 Playwright로 데스크톱과 휴대폰 크기를 눌러 봄. 첫 화면 200, 가로 넘침 없음, 콘솔 오류 0개, 404 화면과 돌아가기 링크 정상, `/api/health`는 `{"ok":true,"db":true,"signupOpen":false}`
+- 남은 작은 일: `/robots.txt`에 사이트맵 주소가 없음, `/api/health`는 HEAD 요청에 404로 답하므로 상태 점검은 GET으로 해야 함, 실제 아이폰 사파리에서는 확인하지 않음
 
 ### 2026-12-28 기획과 계획
 
