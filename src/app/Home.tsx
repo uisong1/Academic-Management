@@ -3,10 +3,12 @@ import { buildAgenda } from '../../shared/agenda';
 import { kstNow, weekday } from '../../shared/kst';
 import type { Course, Item, ItemInput, Me } from '../../shared/types';
 import { Agenda } from './Agenda';
-import { ApiFailure, api, isSignedOut, messageOf } from './api';
+import { ApiFailure, api, confirmed, isSignedOut, isUnsure, messageOf } from './api';
 import { ReloginDialog } from './AuthScreen';
+import { changedFields } from './draft';
 import { ItemForm } from './ItemForm';
 import { Settings, type Authed } from './Settings';
+import { createSync } from './sync';
 import { Button } from './ui';
 
 const NOTICE_MS = 8_000;
@@ -66,16 +68,16 @@ function useRelogin() {
   return { asking, authed, finish };
 }
 
-const FIELDS = ['kind', 'title', 'courseName', 'dueDate', 'dueTime', 'place', 'scope', 'submitMethod'] as const;
-
 type Dialog = { name: 'item'; item?: Item } | { name: 'settings' } | null;
 
 export function Home({
   email,
+  initialNotice,
   onSignedOut,
   onAccountChanged,
 }: {
   email: string;
+  initialNotice?: string;
   onSignedOut: (notice?: string) => void;
   onAccountChanged: (email: string) => void;
 }) {
@@ -83,43 +85,73 @@ export function Home({
   const { asking, authed, finish } = useRelogin();
   const [me, setMe] = useState<Me | null>(null);
   const [items, setItems] = useState<Item[] | null>(null);
-  const [courses, setCourses] = useState<Course[]>([]);
+  const [courses, setCourses] = useState<Course[] | null>(null);
   const [loadError, setLoadError] = useState('');
   const [dialog, setDialog] = useState<Dialog>(null);
-  const [notice, setNotice] = useState<{ text: string; undo?: Item; failed?: boolean } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; undo?: Item; stays?: boolean } | null>(
+    initialNotice ? { text: initialNotice, stays: true } : null,
+  );
+  // 다른 탭에서 바꿔 로그인한 계정.
+  const [otherAccount, setOtherAccount] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  // 바꾸는 중에 받은 옛 목록이 새 내용을 덮어쓰지 않게 센다.
-  const changes = useRef(0);
   // 저장하는 중인 완료 표시와, 마지막에 누른 값.
   const toggling = useRef(new Map<string, boolean>());
   // 응답이 끊겨 저장됐는지 모르는 새 일정이 있으면, 그때 알고 있던 일정 번호.
   const unsure = useRef<Set<string> | null>(null);
 
-  const reload = useCallback(async () => {
-    const before = changes.current;
-    const [nextMe, list, courseList] = await authed(() =>
-      Promise.all([
-        api<Me>('GET', '/api/me'),
-        api<{ items: Item[] }>('GET', '/api/items'),
-        api<{ courses: Course[] }>('GET', '/api/courses'),
-      ]),
+  const isSameAccount = useCallback(
+    (current: Me) => {
+      const same = current.user.email === email;
+      setOtherAccount(same ? null : current.user.email);
+      return same;
+    },
+    [email],
+  );
+
+  /** 다른 탭에서 계정을 바꿨으면 그 계정의 자료를 건드리지 않게 던진다. */
+  const checkAccount = useCallback(async () => {
+    const current = await api<Me>('GET', '/api/me');
+    if (isSameAccount(current)) return;
+    throw new ApiFailure(
+      409,
+      'other_account',
+      `다른 탭에서 ${current.user.email} 계정으로 로그인해서 멈췄어요. ${email} 계정으로 다시 로그인한 뒤 해 주세요.`,
     );
-    // 다른 탭에서 계정을 바꿨으면 처음부터 다시 그린다.
-    if (nextMe.user.email !== email) return onAccountChanged(nextMe.user.email);
-    if (before !== changes.current) return;
-    setMe(nextMe);
-    setItems(list.items);
-    setCourses(courseList.courses);
-    setLoadError('');
-  }, [authed, email, onAccountChanged]);
+  }, [email, isSameAccount]);
+
+  // email이 바뀌면 Home을 새로 만들므로 처음 것을 계속 쓴다.
+  const [{ reload, refresh, change }] = useState(() =>
+    createSync({
+      load: () =>
+        authed(() =>
+          Promise.all([
+            api<Me>('GET', '/api/me'),
+            api<{ items: Item[] }>('GET', '/api/items'),
+            api<{ courses: Course[] }>('GET', '/api/courses'),
+          ]),
+        ),
+      apply: ([nextMe, list, courseList]) => {
+        if (!isSameAccount(nextMe)) return;
+        setMe(nextMe);
+        setItems(list.items);
+        setCourses(courseList.courses);
+        setLoadError('');
+      },
+      // 로그인 창을 닫았는데 곧바로 다시 띄우지 않는다.
+      refreshAfter: (error) => !isSignedOut(error),
+    }),
+  );
+
+  // 적던 일정이 있으면 창을 닫은 뒤에 계정을 바꾼다.
+  const drafting = dialog?.name === 'item';
+  useEffect(() => {
+    if (otherAccount && !drafting) onAccountChanged(otherAccount);
+  }, [otherAccount, drafting, onAccountChanged]);
 
   const load = useCallback(() => {
     setLoadError('');
     reload().catch((error) => setLoadError(messageOf(error)));
   }, [reload]);
-
-  /** 이미 보이는 목록이 있으므로 실패해도 그대로 둔다. */
-  const refresh = useCallback(() => reload().catch(() => {}), [reload]);
 
   const loaded = items !== null;
   useEffect(load, [load]);
@@ -141,54 +173,55 @@ export function Home({
   }, [dialog]);
 
   useEffect(() => {
-    // 실패는 직접 닫을 때까지 남긴다.
-    if (!notice || notice.failed) return;
+    // 실패나 계정이 바뀐 알림은 직접 닫을 때까지 남긴다.
+    if (!notice || notice.stays) return;
     const timer = setTimeout(() => setNotice(null), NOTICE_MS);
     return () => clearTimeout(timer);
   }, [notice]);
   useEffect(refocus, [notice]);
 
-  /** 목록을 바꾸는 일의 앞뒤를 세고, 끝나면 과목 개수까지 다시 받는다. */
-  async function change(task: () => Promise<void>) {
-    changes.current++;
-    try {
-      await task();
-    } finally {
-      changes.current++;
-    }
-    void refresh();
-  }
-
   const put = (saved: Item) =>
-    setItems((list) => [...(list ?? []).filter(({ id }) => id !== saved.id), saved]);
+    setItems((list) => [
+      ...(list ?? []).filter(({ id }) => id !== saved.id),
+      // 저장하는 중인 완료 표시는 그대로 둔다.
+      { ...saved, done: toggling.current.get(saved.id) ?? saved.done },
+    ]);
 
   async function create(input: ItemInput): Promise<Item> {
     const known = unsure.current;
     if (known) {
-      const { items: list } = await authed(() => api<{ items: Item[] }>('GET', '/api/items'));
-      const saved = list.find((item) => !known.has(item.id) && FIELDS.every((name) => item[name] === input[name]));
+      const { items: list } = await api<{ items: Item[] }>('GET', '/api/items');
+      const saved = list.find((item) => !known.has(item.id) && changedFields(item, input).length === 0);
       unsure.current = null;
       if (saved) return saved;
     }
     try {
-      return (await authed(() => api<{ item: Item }>('POST', '/api/items', input))).item;
+      return (await api<{ item: Item }>('POST', '/api/items', input)).item;
     } catch (error) {
-      if (error instanceof ApiFailure && error.status === 0) {
-        unsure.current = known ?? new Set((items ?? []).map(({ id }) => id));
-      }
+      if (isUnsure(error)) unsure.current = known ?? new Set((items ?? []).map(({ id }) => id));
       throw error;
     }
   }
 
   async function save(input: ItemInput, original?: Item) {
     // 바꾼 칸만 보내서 다른 기기에서 고친 칸을 덮어쓰지 않는다.
-    const changed = original && FIELDS.filter((name) => input[name] !== original[name]);
+    const changed = original && changedFields(input, original);
     if (changed?.length !== 0) {
-      await change(async () => {
-        if (!changed) return put(await create(input));
-        const patch = Object.fromEntries(changed.map((name) => [name, input[name]]));
-        put((await authed(() => api<{ item: Item }>('PATCH', `/api/items/${original.id}`, patch))).item);
-      });
+      await change(() =>
+        authed(async () => {
+          await checkAccount();
+          if (!changed) {
+            const message =
+              '저장됐는지 확인하지 못했어요. 내용을 바꾸지 않고 저장을 다시 누르면 두 번 저장되지 않아요.';
+            return put(await confirmed(message, () => create(input)));
+          }
+          const patch = Object.fromEntries(changed.map((name) => [name, input[name]]));
+          const { item } = await confirmed('저장됐는지 확인하지 못했어요. 저장을 다시 눌러 주세요.', () =>
+            api<{ item: Item }>('PATCH', `/api/items/${original.id}`, patch),
+          );
+          put(item);
+        }),
+      );
       setNotice({ text: '저장했어요.' });
     }
     setDialog(null);
@@ -197,7 +230,12 @@ export function Home({
   async function remove(item: Item) {
     await change(async () => {
       try {
-        await authed(() => api('DELETE', `/api/items/${item.id}`));
+        await authed(async () => {
+          await checkAccount();
+          await confirmed('지워졌는지 확인하지 못했어요. 지우기를 다시 눌러 주세요.', () =>
+            api('DELETE', `/api/items/${item.id}`),
+          );
+        });
       } catch (error) {
         // 이미 지워진 일정이면 바라던 결과다.
         if (!(error instanceof ApiFailure && error.status === 404)) throw error;
@@ -207,6 +245,27 @@ export function Home({
     setNotice({ text: '지웠어요.' });
     setDialog(null);
   }
+
+  const renameCourse = (course: Course, name: string) =>
+    change(async () => {
+      await authed(() =>
+        confirmed('이름이 바뀌었는지 확인하지 못했어요. 바꾸기를 다시 눌러 주세요.', () =>
+          api('PATCH', `/api/courses/${course.id}`, { name }),
+        ),
+      );
+      setCourses((list) => list && list.map((each) => (each.id === course.id ? { ...each, name } : each)));
+      setItems((list) => list && list.map((each) => (each.courseId === course.id ? { ...each, courseName: name } : each)));
+    });
+
+  const removeCourse = (course: Course) =>
+    change(async () => {
+      await authed(() =>
+        confirmed('지워졌는지 확인하지 못했어요. 지우기를 다시 눌러 주세요.', () =>
+          api('DELETE', `/api/courses/${course.id}`),
+        ),
+      );
+      setCourses((list) => list && list.filter(({ id }) => id !== course.id));
+    });
 
   async function toggle(item: Item) {
     const done = !item.done;
@@ -229,7 +288,10 @@ export function Home({
       });
     } catch (error) {
       mark(saved);
-      setNotice({ text: `“${item.title}” 표시를 저장하지 못했어요. ${messageOf(error)}`, failed: true });
+      const text = isUnsure(error)
+        ? `“${item.title}” 표시가 저장됐는지 확인하지 못했어요. 연결을 확인하고 목록을 다시 봐 주세요.`
+        : `“${item.title}” 표시를 저장하지 못했어요. ${messageOf(error)}`;
+      setNotice({ text, stays: true });
     } finally {
       toggling.current.delete(item.id);
     }
@@ -298,7 +360,7 @@ export function Home({
                 되돌리기
               </Button>
             )}
-            {notice.failed && (
+            {notice.stays && (
               <Button look="text" onClick={() => setNotice(null)}>
                 닫기
               </Button>
@@ -310,7 +372,7 @@ export function Home({
       {dialog?.name === 'item' && (
         <ItemForm
           initial={dialog.item}
-          courses={courses}
+          courses={courses ?? []}
           today={now.date}
           onSave={(input) => save(input, dialog.item)}
           onDelete={dialog.item && (() => remove(dialog.item!))}
@@ -321,14 +383,24 @@ export function Home({
         <Settings
           email={me?.user.email ?? email}
           courses={courses}
-          hasItems={!!items?.length}
+          loadFailed={!!loadError}
+          hasItems={items ? items.length > 0 : undefined}
           authed={authed}
-          reload={refresh}
+          checkAccount={checkAccount}
+          onRename={renameCourse}
+          onDelete={removeCourse}
           onSignedOut={onSignedOut}
           onClose={() => setDialog(null)}
         />
       )}
-      {asking && <ReloginDialog email={email} onDone={() => finish(true)} onClose={() => finish(false)} />}
+      {asking && (
+        <ReloginDialog
+          email={email}
+          drafting={drafting}
+          onDone={() => finish(true)}
+          onClose={() => finish(false)}
+        />
+      )}
     </main>
   );
 }

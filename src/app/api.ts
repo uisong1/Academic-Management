@@ -43,6 +43,19 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
 
 export const isSignedOut = (error: unknown) => error instanceof ApiFailure && error.code === 'unauthenticated';
 
+/** 서버가 처리했는지 알 수 없는 실패 */
+export const isUnsure = (error: unknown): error is ApiFailure =>
+  error instanceof ApiFailure && (error.status === 0 || error.status >= 500);
+
+/** 처리됐는지 알 수 없는 실패는 "실패했다"가 아니라 "확인하지 못했다"고 알린다. */
+export async function confirmed<T>(message: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    throw isUnsure(error) ? new ApiFailure(error.status, error.code, message) : error;
+  }
+}
+
 export function messageOf(error: unknown): string {
   if (error instanceof ApiFailure) return error.message;
   console.error(error);

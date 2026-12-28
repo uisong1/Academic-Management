@@ -43,6 +43,31 @@ export function ErrorText({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * 창 안에서 잠깐 펼치는 확인이나 입력. 닫으면 연 버튼(`data-opens`)으로 초점을 돌려준다.
+ * 연 버튼이 없으면 열기 전에 초점이 있던 자리로 돌려준다.
+ */
+export function useInline<M extends string>() {
+  const [mode, setMode] = useState<M | null>(null);
+  const area = useRef<HTMLDivElement>(null);
+  const opened = useRef<{ mode: M; from: Element | null } | null>(null);
+
+  useEffect(() => {
+    if (mode || !opened.current) return;
+    const { mode: last, from } = opened.current;
+    opened.current = null;
+    const button = area.current?.querySelector(`[data-opens="${last}"]`);
+    const target = button ?? (from?.isConnected ? from : area.current?.querySelector('button'));
+    (target as HTMLElement | null | undefined)?.focus();
+  }, [mode]);
+
+  function open(next: M) {
+    opened.current = { mode: next, from: document.activeElement };
+    setMode(next);
+  }
+  return { mode, area, open, close: () => setMode(null) };
+}
+
 type FieldProps = InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: ReactNode };
 
 export function Field({ label, hint, ...input }: FieldProps) {
@@ -94,6 +119,7 @@ export function Modal({
   title,
   focus = 'h2',
   locked = false,
+  keepOpen = () => false,
   onClose,
   children,
 }: {
@@ -102,11 +128,21 @@ export function Modal({
   focus?: string;
   /** 처리 중에는 닫지 않는다. */
   locked?: boolean;
+  /** 닫으려 할 때 부른다. true면 닫지 않는다. */
+  keepOpen?: () => boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const focused = useRef<HTMLElement | null>(null);
+
+  const stays = () => locked || keepOpen();
+  function reopen() {
+    const last = focused.current;
+    ref.current?.showModal();
+    last?.focus();
+  }
 
   useLayoutEffect(() => {
     const dialog = ref.current!;
@@ -130,13 +166,14 @@ export function Modal({
       ref={ref}
       className="modal"
       aria-labelledby={titleId}
-      onCancel={(event) => locked && event.preventDefault()}
-      // Esc를 거듭 누르면 브라우저가 막아 둔 창도 닫는다. 처리 중이면 다시 연다.
-      onClose={() => (locked ? ref.current?.showModal() : onClose())}
+      onFocus={(event) => (focused.current = event.target)}
+      onCancel={(event) => stays() && event.preventDefault()}
+      // Esc를 거듭 누르면 브라우저가 막아 둔 창도 닫는다. 닫으면 안 될 때는 다시 연다.
+      onClose={() => (stays() ? reopen() : onClose())}
     >
       <header className="modal-head">
         <h2 id={titleId} tabIndex={-1}>{title}</h2>
-        <Button look="text" busy={locked} onClick={() => !locked && onClose()}>
+        <Button look="text" busy={locked} onClick={() => !stays() && onClose()}>
           닫기
         </Button>
       </header>

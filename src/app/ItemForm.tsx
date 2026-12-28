@@ -4,7 +4,9 @@ import { dDay } from '../../shared/agenda';
 import { formatDate } from '../../shared/kst';
 import type { Course, Item, ItemInput, Kind } from '../../shared/types';
 import { isRealDate, validateItem } from '../../shared/validate';
-import { Button, ErrorText, Field, Modal, useAction } from './ui';
+import { changedFields } from './draft';
+import { Button, ErrorText, Field, Modal, useAction, useInline } from './ui';
+import { useBackButton } from './useBackButton';
 
 const EMPTY: ItemInput = {
   kind: 'exam',
@@ -39,7 +41,7 @@ export function ItemForm({
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState<ItemInput>(initial ?? EMPTY);
-  const [confirming, setConfirming] = useState(false);
+  const asking = useInline<'delete' | 'discard'>();
   const { busy, error, setError, run } = useAction();
   const form = useRef<HTMLFormElement>(null);
   const scopeId = useId();
@@ -56,6 +58,18 @@ export function ItemForm({
     setError(message);
     form.current?.querySelector<HTMLElement>(`[name="${name}"]`)?.focus();
   }
+
+  /** 적던 내용이 있으면 닫기 전에 묻는다. */
+  function keepOpen() {
+    // 날짜나 시각을 적다 만 칸은 값이 비어 있다.
+    const halfTyped = !!form.current?.querySelector('[type=date]:invalid, [type=time]:invalid');
+    if (!halfTyped && changedFields(draft, initial ?? EMPTY).length === 0) return false;
+    if (asking.mode !== 'discard') asking.open('discard');
+    return true;
+  }
+  useBackButton(() => {
+    if (!busy && !keepOpen()) onClose();
+  });
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -77,7 +91,7 @@ export function ItemForm({
 
   return (
     // 저장하는 동안에는 닫히지 않게 해서, 실패했을 때 적은 내용을 잃지 않는다.
-    <Modal title={initial ? '일정 수정' : '일정 추가'} onClose={onClose} locked={busy}>
+    <Modal title={initial ? '일정 수정' : '일정 추가'} onClose={onClose} locked={busy} keepOpen={keepOpen}>
       <form ref={form} onSubmit={submit} noValidate className="modal-body">
         <fieldset className="kinds">
           <legend>종류</legend>
@@ -177,17 +191,29 @@ export function ItemForm({
           />
         )}
 
-        <div className="modal-foot">
+        <div className="modal-foot" ref={asking.area}>
           <ErrorText>{error}</ErrorText>
-          {confirming && onDelete ? (
+          {asking.mode === 'delete' && onDelete ? (
             <div role="group" aria-label="삭제 확인">
               <p>이 일정을 지울까요? 되돌릴 수 없어요.</p>
               <div className="actions">
                 <Button look="danger" busy={busy} onClick={() => run(onDelete)}>
                   {busy ? '지우는 중' : '지우기'}
                 </Button>
-                <Button busy={busy} autoFocus onClick={() => !busy && setConfirming(false)}>
+                <Button busy={busy} autoFocus onClick={() => !busy && asking.close()}>
                   그대로 두기
+                </Button>
+              </div>
+            </div>
+          ) : asking.mode === 'discard' ? (
+            <div role="group" aria-label="닫기 확인">
+              <p>저장하지 않은 내용이 있어요. 버리고 닫을까요?</p>
+              <div className="actions">
+                <Button look="danger" onClick={onClose}>
+                  버리고 닫기
+                </Button>
+                <Button autoFocus onClick={asking.close}>
+                  계속 쓰기
                 </Button>
               </div>
             </div>
@@ -197,7 +223,7 @@ export function ItemForm({
                 {busy ? '저장하는 중' : '저장'}
               </button>
               {onDelete && (
-                <Button look="text" onClick={() => !busy && setConfirming(true)}>
+                <Button look="text" data-opens="delete" onClick={() => !busy && asking.open('delete')}>
                   삭제
                 </Button>
               )}

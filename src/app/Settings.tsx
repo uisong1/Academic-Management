@@ -4,20 +4,25 @@ import type { Course } from '../../shared/types';
 import { validateCourseName } from '../../shared/validate';
 import { api } from './api';
 import { deriveAuthKey } from './authKey';
-import { Button, ErrorText, Field, Modal, PasswordField, useAction } from './ui';
+import { Button, ErrorText, Field, Modal, PasswordField, useAction, useInline } from './ui';
 
 /** 로그인이 끊겼으면 다시 로그인한 뒤 이어서 실행한다. */
 export type Authed = <T>(run: () => Promise<T>) => Promise<T>;
 
-function CourseRow({ course, authed, onChanged }: { course: Course; authed: Authed; onChanged: () => Promise<void> }) {
-  const [mode, setMode] = useState<'view' | 'rename' | 'delete'>('view');
+interface CourseActions {
+  /** 실패하면 던진다. */
+  onRename: (course: Course, name: string) => Promise<void>;
+  onDelete: (course: Course) => Promise<void>;
+}
+
+function CourseRow({ course, onRename, onDelete }: CourseActions & { course: Course }) {
+  const { mode, area, open, close } = useInline<'rename' | 'delete'>();
   const [name, setName] = useState(course.name);
   const { busy, error, setError, run } = useAction();
 
-  const path = `/api/courses/${course.id}`;
   const back = () => {
     if (busy) return;
-    setMode('view');
+    close();
     setError('');
   };
 
@@ -27,78 +32,82 @@ function CourseRow({ course, authed, onChanged }: { course: Course; authed: Auth
     if (!checked.ok) return setError(checked.message);
     if (checked.name === course.name) return back();
     void run(async () => {
-      await authed(() => api('PATCH', path, { name: checked.name }));
-      setMode('view');
-      await onChanged();
+      await onRename(course, checked.name);
+      close();
     });
   }
 
   const remove = () =>
     run(async () => {
-      await authed(() => api('DELETE', path));
-      await onChanged();
+      const dialog = area.current?.closest('dialog');
+      await onDelete(course);
+      // 이 줄이 사라지므로 초점을 창 제목에 둔다.
+      dialog?.querySelector('h2')?.focus();
     });
 
   return (
     <li>
-      {mode === 'rename' ? (
-        <form onSubmit={rename} noValidate>
-          <Field
-            label="과목 이름"
-            maxLength={60}
-            autoComplete="off"
-            autoFocus
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <div className="actions">
-            <button type="submit" className="button primary" aria-disabled={busy || undefined}>
-              {busy ? '바꾸는 중' : '바꾸기'}
-            </button>
-            <Button onClick={back}>취소</Button>
+      <div ref={area}>
+        {mode === 'rename' ? (
+          <form onSubmit={rename} noValidate>
+            <Field
+              label="과목 이름"
+              maxLength={60}
+              autoComplete="off"
+              autoFocus
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+            <div className="actions">
+              <button type="submit" className="button primary" aria-disabled={busy || undefined}>
+                {busy ? '바꾸는 중' : '바꾸기'}
+              </button>
+              <Button onClick={back}>취소</Button>
+            </div>
+          </form>
+        ) : mode === 'delete' ? (
+          <div role="group" aria-label="과목 삭제 확인">
+            <p>{course.name} 과목을 지울까요?</p>
+            <div className="actions">
+              <Button look="danger" busy={busy} onClick={remove}>
+                {busy ? '지우는 중' : '지우기'}
+              </Button>
+              <Button autoFocus onClick={back}>
+                그대로 두기
+              </Button>
+            </div>
           </div>
-        </form>
-      ) : mode === 'delete' ? (
-        <div role="group" aria-label="과목 삭제 확인">
-          <p>{course.name} 과목을 지울까요?</p>
-          <div className="actions">
-            <Button look="danger" busy={busy} onClick={remove}>
-              {busy ? '지우는 중' : '지우기'}
+        ) : (
+          <div className="course">
+            <p>
+              {course.name} <span className="hint">일정 {course.itemCount}개</span>
+            </p>
+            <Button
+              look="text"
+              data-opens="rename"
+              aria-label={`${course.name} 이름 바꾸기`}
+              onClick={() => {
+                setName(course.name);
+                open('rename');
+              }}
+            >
+              이름 바꾸기
             </Button>
-            <Button autoFocus onClick={back}>
-              그대로 두기
-            </Button>
+            {course.itemCount === 0 && (
+              <Button look="text" data-opens="delete" aria-label={`${course.name} 삭제`} onClick={() => open('delete')}>
+                삭제
+              </Button>
+            )}
           </div>
-        </div>
-      ) : (
-        <div className="course">
-          <p>
-            {course.name} <span className="hint">일정 {course.itemCount}개</span>
-          </p>
-          <Button
-            look="text"
-            aria-label={`${course.name} 이름 바꾸기`}
-            onClick={() => {
-              setName(course.name);
-              setMode('rename');
-            }}
-          >
-            이름 바꾸기
-          </Button>
-          {course.itemCount === 0 && (
-            <Button look="text" aria-label={`${course.name} 삭제`} onClick={() => setMode('delete')}>
-              삭제
-            </Button>
-          )}
-        </div>
-      )}
+        )}
+      </div>
       <ErrorText>{error}</ErrorText>
     </li>
   );
 }
 
 function DeleteAccount({ email, authed, onDeleted }: { email: string; authed: Authed; onDeleted: () => void }) {
-  const [open, setOpen] = useState(false);
+  const { mode, area, open, close } = useInline<'delete'>();
   const [password, setPassword] = useState('');
   const { busy, error, setError, run } = useAction();
 
@@ -112,11 +121,13 @@ function DeleteAccount({ email, authed, onDeleted }: { email: string; authed: Au
     });
   }
 
-  if (!open) {
+  if (!mode) {
     return (
-      <Button look="text" onClick={() => setOpen(true)}>
-        탈퇴하기
-      </Button>
+      <div ref={area}>
+        <Button look="text" data-opens="delete" onClick={() => open('delete')}>
+          탈퇴하기
+        </Button>
+      </div>
     );
   }
   return (
@@ -137,7 +148,7 @@ function DeleteAccount({ email, authed, onDeleted }: { email: string; authed: Au
         <Button
           onClick={() => {
             if (busy) return;
-            setOpen(false);
+            close();
             setPassword('');
             setError('');
           }}
@@ -152,17 +163,24 @@ function DeleteAccount({ email, authed, onDeleted }: { email: string; authed: Au
 export function Settings({
   email,
   courses,
+  loadFailed,
   hasItems,
   authed,
-  reload,
+  checkAccount,
+  onRename,
+  onDelete,
   onSignedOut,
   onClose,
-}: {
+}: CourseActions & {
   email: string;
-  courses: Course[];
-  hasItems: boolean;
+  /** 아직 받지 못했으면 null */
+  courses: Course[] | null;
+  loadFailed: boolean;
+  /** 아직 모르면 undefined */
+  hasItems: boolean | undefined;
   authed: Authed;
-  reload: () => Promise<void>;
+  /** 다른 계정으로 바뀌었으면 던진다. */
+  checkAccount: () => Promise<void>;
   onSignedOut: (notice?: string) => void;
   onClose: () => void;
 }) {
@@ -172,7 +190,7 @@ export function Settings({
   // 휴대폰이 캘린더로 바로 열 수 있게 주소를 그대로 연다. 그 전에 로그인부터 확인한다.
   const download = () =>
     file.run(async () => {
-      await authed(() => api('GET', '/api/me'));
+      await authed(checkAccount);
       const link = document.createElement('a');
       link.href = '/api/calendar.ics';
       link.download = 'schedule.ics';
@@ -184,14 +202,16 @@ export function Settings({
       <div className="modal-body settings">
         <section>
           <h3>과목</h3>
-          {courses.length === 0 ? (
+          {!courses ? (
+            <p>{loadFailed ? '과목을 불러오지 못했어요. 창을 닫고 다시 시도해 주세요.' : '과목을 불러오는 중이에요.'}</p>
+          ) : courses.length === 0 ? (
             <p>일정을 추가하면 과목이 여기에 생겨요.</p>
           ) : (
             <>
               <p className="hint">일정이 없는 과목만 지울 수 있어요.</p>
               <ul className="courses">
                 {courses.map((course) => (
-                  <CourseRow key={course.id} course={course} authed={authed} onChanged={reload} />
+                  <CourseRow key={course.id} course={course} onRename={onRename} onDelete={onDelete} />
                 ))}
               </ul>
             </>
@@ -200,10 +220,10 @@ export function Settings({
         <section>
           <h3>캘린더 파일</h3>
           <p>지금 있는 일정을 휴대폰이나 PC 캘린더에 넣을 수 있어요. 나중에 바꾼 내용은 따라가지 않아요.</p>
-          <Button busy={file.busy || !hasItems} onClick={() => hasItems && download()}>
+          <Button busy={file.busy || hasItems === false} onClick={() => hasItems !== false && download()}>
             .ics 파일 받기
           </Button>
-          {!hasItems && <p className="hint">아직 받을 일정이 없어요.</p>}
+          {hasItems === false && <p className="hint">아직 받을 일정이 없어요.</p>}
           <ErrorText>{file.error}</ErrorText>
         </section>
         <section>

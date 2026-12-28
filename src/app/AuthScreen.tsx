@@ -97,9 +97,6 @@ export function AuthScreen({
           const done = mode === 'signup' ? '가입이 끝났을' : '비밀번호가 바뀌었을';
           throw new ApiFailure(0, 'network', `연결이 끊겼어요. ${done} 수도 있으니 이 비밀번호로 먼저 로그인해 보세요.`);
         }
-        if (failure instanceof ApiFailure && failure.code === 'signup_closed' && inviteCode.trim()) {
-          throw new ApiFailure(403, failure.code, '이 초대 코드로는 가입할 수 없어요. 코드를 다시 확인해 주세요.');
-        }
         throw failure;
       }
     });
@@ -192,7 +189,18 @@ export function AuthScreen({
 }
 
 /** 쓰던 내용을 둔 채 같은 계정으로 다시 로그인한다. 다른 계정에 저장되지 않게 이메일은 바꿀 수 없다. */
-export function ReloginDialog({ email, onDone, onClose }: { email: string; onDone: () => void; onClose: () => void }) {
+export function ReloginDialog({
+  email,
+  drafting,
+  onDone,
+  onClose,
+}: {
+  email: string;
+  /** 뒤에 적던 일정이 있는지 */
+  drafting: boolean;
+  onDone: () => void;
+  onClose: () => void;
+}) {
   const [password, setPassword] = useState('');
   const { busy, error, setError, run } = useAction();
 
@@ -208,7 +216,7 @@ export function ReloginDialog({ email, onDone, onClose }: { email: string; onDon
   return (
     <Modal title="다시 로그인해 주세요" focus="[name=password]" locked={busy} onClose={onClose}>
       <form onSubmit={submit} noValidate className="modal-body">
-        <p>로그인이 끊겼어요. 적던 내용은 그대로 있어요.</p>
+        <p>로그인이 끊겼어요.{drafting && ' 적던 내용은 그대로 있어요.'}</p>
         <Field label="이메일" name="email" type="email" autoComplete="username" value={email} readOnly />
         <PasswordField
           label="비밀번호"
@@ -220,6 +228,13 @@ export function ReloginDialog({ email, onDone, onClose }: { email: string; onDon
         <button type="submit" className="button primary wide" aria-disabled={busy || undefined}>
           {busy ? TEXT.login.busy : '로그인하고 계속하기'}
         </button>
+        <p className="hint">
+          비밀번호를 잊었으면{' '}
+          <a href="/app/" target="_blank" rel="noopener">
+            새 탭
+          </a>
+          에서 “비밀번호를 잊었어요”를 눌러 복구 코드로 바꿀 수 있어요.
+        </p>
       </form>
     </Modal>
   );

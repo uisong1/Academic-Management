@@ -12,7 +12,7 @@ type Screen =
   | { name: 'error'; message: string }
   | { name: 'auth'; notice?: string }
   | { name: 'recovery'; code: string }
-  | { name: 'home'; email: string };
+  | { name: 'home'; email: string; notice?: string };
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>({ name: 'loading' });
@@ -56,8 +56,15 @@ export default function App() {
         <Home
           key={screen.email}
           email={screen.email}
+          initialNotice={screen.notice}
           onSignedOut={(notice) => setScreen({ name: 'auth', notice })}
-          onAccountChanged={(email) => setScreen({ name: 'home', email })}
+          onAccountChanged={(email) =>
+            setScreen({
+              name: 'home',
+              email,
+              notice: `다른 탭에서 로그인한 계정이 바뀌었어요. 이제 ${email} 계정의 일정을 보여 드려요.`,
+            })
+          }
         />
       );
   }

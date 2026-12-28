@@ -504,6 +504,7 @@ legend {
 
 .modal-body p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 /* 칸이 많아도 저장 버튼은 늘 보인다. */
