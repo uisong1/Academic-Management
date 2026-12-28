@@ -12,15 +12,32 @@ export function json(data: unknown, status = 200, headers?: HeadersInit): Respon
   return Response.json(data, { status, headers: merged });
 }
 
-export async function readJson(request: Request): Promise<Record<string, unknown>> {
+/** Content-Length가 없거나 틀려도 한도를 넘는 순간 그만 읽는다. */
+async function readLimited(request: Request): Promise<string> {
   const tooLarge = () => new ApiError(413, 'too_large', '보낸 내용이 너무 커요.');
   if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) throw tooLarge();
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > MAX_BODY_BYTES) throw tooLarge();
+  const reader = request.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
 
+export async function readJson(request: Request): Promise<Record<string, unknown>> {
+  const text = await readLimited(request);
   let body: unknown;
   try {
-    body = JSON.parse(new TextDecoder().decode(bytes));
+    body = JSON.parse(text);
   } catch {
     body = undefined;
   }
@@ -28,4 +45,24 @@ export async function readJson(request: Request): Promise<Record<string, unknown
     throw new ApiError(400, 'bad_request', '요청 형식이 올바르지 않아요.');
   }
   return body as Record<string, unknown>;
+}
+
+/**
+ * 횟수 제한에 쓰는 접속 위치. IPv6는 한 사람이 /64를 통째로 받으므로 앞 64비트만 쓰고,
+ * IPv4를 품은 주소(::ffff:a.b.c.d)는 그 IPv4로 본다.
+ */
+export function clientNetwork(request: Request): string {
+  const ip = request.headers.get('CF-Connecting-IP') ?? '';
+  if (!ip.includes(':')) return ip;
+  // 끝의 점 표기 IPv4를 16진수 두 묶음으로 바꾼다.
+  const hex = ip.split('%')[0]!.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_, a, b, c, d) =>
+    `${((+a << 8) | +b).toString(16)}:${((+c << 8) | +d).toString(16)}`,
+  );
+  const [head = [], tail = []] = hex.split('::').map((part) => (part ? part.split(':') : []));
+  const zeros = Array<string>(Math.max(0, 8 - head.length - tail.length)).fill('0');
+  const groups = [...head, ...zeros, ...tail].map((group) => parseInt(group, 16));
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    return groups.slice(6).flatMap((g) => [g >> 8, g & 0xff]).join('.');
+  }
+  return `${groups.slice(0, 4).map((g) => g.toString(16)).join(':')}::/64`;
 }

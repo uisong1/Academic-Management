@@ -10,12 +10,12 @@ export const randomHex = (bytes = 32) =>
   Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 export interface CallOptions {
-  /** 문자열은 그대로, 나머지는 JSON으로 보낸다. */
+  /** 문자열과 스트림은 그대로, 나머지는 JSON으로 보낸다. */
   body?: unknown;
   cookie?: string;
   /** null이면 Origin 헤더를 보내지 않는다. */
   origin?: string | null;
-  now?: number;
+  now?: number | (() => number);
   ip?: string;
 }
 
@@ -40,11 +40,14 @@ export async function createTestApi() {
     if (origin !== null) headers.set('Origin', origin);
     if (cookie) headers.set('Cookie', cookie);
     if (body !== undefined) headers.set('Content-Type', 'application/json');
+    const raw = body === undefined || typeof body === 'string' || body instanceof ReadableStream;
     const request = new Request(ORIGIN + path, {
       method,
       headers,
-      body: body === undefined || typeof body === 'string' ? body : JSON.stringify(body),
-    });
+      body: raw ? (body as BodyInit | undefined) : JSON.stringify(body),
+      // 스트림 본문에 필요하다.
+      duplex: 'half',
+    } as RequestInit);
     return handleApi(request, env, now);
   }
 

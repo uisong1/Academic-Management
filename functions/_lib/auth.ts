@@ -1,12 +1,13 @@
 import { fromHex, hashRecoveryCode, newRecoveryCode, randomBytes, sha256Hex, timingSafeEqual, toHex } from './crypto';
 import * as db from './db/accounts';
 import type { Env } from './env';
-import { ApiError, json, readJson } from './http';
+import { ApiError, clientNetwork, json, readJson } from './http';
 
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const EMAIL_LIMIT = 10;
 const IP_LIMIT = 30;
+const MAX_SESSIONS = 20;
 // 없는 이메일에도 같은 해시 계산과 비교를 하기 위한 값.
 const DUMMY_SALT = '0'.repeat(32);
 const DUMMY_HASH = '0'.repeat(64);
@@ -42,40 +43,58 @@ async function newPassword(authKey: string) {
   };
 }
 
+/** 횟수를 먼저 올리고, 한도를 넘으면 429. */
+async function countAttempt(env: Env, value: string, limit: number, now: number) {
+  const key = await sha256Hex(value);
+  const { count, windowStart } = await db.addAttempt(env.DB, key, now, ATTEMPT_WINDOW_MS);
+  if (count > limit) {
+    throw new ApiError(429, 'too_many_attempts', '시도가 너무 많아요. 15분 뒤에 다시 해 주세요.');
+  }
+  return { key, windowStart };
+}
+
+const countIp = (request: Request, env: Env, now: number) =>
+  countAttempt(env, `ip:${clientNetwork(request)}`, IP_LIMIT, now);
+
+/** 횟수 정리는 실패해도 이미 끝난 일(새 복구 코드 전달 등)을 막지 않는다. */
+async function bestEffort(cleanup: () => Promise<void>) {
+  try {
+    await cleanup();
+  } catch (error) {
+    console.error('auth: 횟수 정리 실패', error);
+  }
+}
+
 /**
- * 비밀 값을 확인하기 전에 먼저 횟수를 올리고, 한도를 넘으면 429.
+ * 비밀 값을 확인하기 전에 부른다. 로그인과 복구는 이메일 횟수를 따로 센다.
  * 확인에 성공하면 돌려준 함수를 불러 이번 시도를 실패 횟수에서 뺀다.
  */
-async function limitAttempts(request: Request, env: Env, email: string, now: number) {
-  const count = async (value: string, limit: number) => {
-    const key = await sha256Hex(value);
-    if ((await db.addAttempt(env.DB, key, now, ATTEMPT_WINDOW_MS)) > limit) {
-      throw new ApiError(429, 'too_many_attempts', '시도가 너무 많아요. 15분 뒤에 다시 해 주세요.');
-    }
-    return key;
-  };
+async function limitAttempts(request: Request, env: Env, kind: 'login' | 'reset', email: string, now: number) {
   // IP를 먼저 막아야, 막힌 곳에서 남의 이메일 횟수까지 올리지 못한다.
-  const ipKey = await count(`ip:${request.headers.get('CF-Connecting-IP') ?? ''}`, IP_LIMIT);
-  const emailKey = await count(`email:${email}`, EMAIL_LIMIT);
-  return async () => {
-    await db.clearAttempts(env.DB, emailKey);
-    await db.removeAttempt(env.DB, ipKey);
-  };
+  const ip = await countIp(request, env, now);
+  const mail = await countAttempt(env, `${kind}:${email}`, EMAIL_LIMIT, now);
+  return () =>
+    bestEffort(async () => {
+      await db.clearAttempts(env.DB, mail.key);
+      await db.removeAttempt(env.DB, ip.key, ip.windowStart);
+    });
 }
 
 const sessionCookie = (token: string, maxAge: number) =>
   `__Host-session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 
-async function startSession(env: Env, userId: string, pwHash: string, now: number): Promise<HeadersInit> {
+/** DB에 넣을 세션 행과, 넣는 데 성공했을 때 보낼 쿠키를 만든다. */
+async function newSession(userId: string, pwHash: string, now: number) {
   const token = toHex(randomBytes(32));
-  await db.insertSession(env.DB, {
+  const row = {
     tokenHash: await sha256Hex(token),
     userId,
     pwHash,
     createdAt: now,
     expiresAt: now + SESSION_SECONDS * 1000,
-  });
-  return { 'Set-Cookie': sessionCookie(token, SESSION_SECONDS) };
+  };
+  const headers: HeadersInit = { 'Set-Cookie': sessionCookie(token, SESSION_SECONDS) };
+  return { row, headers };
 }
 
 const sessionToken = (request: Request) =>
@@ -88,48 +107,57 @@ export async function requireUser(request: Request, env: Env, now: number): Prom
   return user;
 }
 
-export async function signup(request: Request, env: Env, now: number): Promise<Response> {
+export async function signup(request: Request, env: Env, clock: () => number): Promise<Response> {
   const { body, email, authKey } = await readCredentials(request);
+  const now = clock();
+  // 가입은 성공한 것까지 모두 IP 횟수에 남긴다.
+  await countIp(request, env, now);
   const open = env.SIGNUP_OPEN === 'true';
   const inviteCode = typeof body.inviteCode === 'string' ? body.inviteCode.trim() : '';
   // 닫혀 있을 때는 초대받은 시험 계정(@example.com)만 만든다.
   if (!open && (!inviteCode || !email.endsWith('@example.com'))) throw signupClosed();
-  const succeeded = open ? undefined : await limitAttempts(request, env, email, now);
+  const invite = open ? undefined : await countAttempt(env, `signup:${email}`, EMAIL_LIMIT, now);
 
   const password = await newPassword(authKey);
   const user = { id: crypto.randomUUID(), email, createdAt: now, ...password };
+  const session = await newSession(user.id, user.hash, now);
   try {
-    if (open) await db.insertUser(env.DB, user);
-    else if (!(await db.insertInvitedUser(env.DB, user, await sha256Hex(inviteCode)))) throw signupClosed();
+    if (!invite) await db.insertUser(env.DB, user, session.row);
+    else if (!(await db.insertInvitedUser(env.DB, user, session.row, await sha256Hex(inviteCode)))) {
+      throw signupClosed();
+    }
   } catch (error) {
     if (error instanceof Error && error.message.includes('UNIQUE constraint failed: users.email')) {
       throw new ApiError(409, 'email_taken', '이미 가입한 이메일이에요.');
     }
     throw error;
   }
-  await succeeded?.();
+  if (invite) await bestEffort(() => db.clearAttempts(env.DB, invite.key));
 
-  const headers = await startSession(env, user.id, user.hash, now);
-  return json({ user: { email }, recoveryCode: password.recoveryCode }, 201, headers);
+  return json({ user: { email }, recoveryCode: password.recoveryCode }, 201, session.headers);
 }
 
-export async function login(request: Request, env: Env, now: number): Promise<Response> {
+export async function login(request: Request, env: Env, clock: () => number): Promise<Response> {
   const { email, authKey } = await readCredentials(request);
-  const succeeded = await limitAttempts(request, env, email, now);
+  const now = clock();
+  const succeeded = await limitAttempts(request, env, 'login', email, now);
 
   const user = await db.findUserByEmail(env.DB, email);
   const hash = await hashAuthKey(user?.pw_salt ?? DUMMY_SALT, authKey);
   const matches = timingSafeEqual(hash, user?.pw_hash ?? DUMMY_HASH);
   if (!user || !matches) throw badCredentials();
+  const session = await newSession(user.id, hash, now);
+  if (!(await db.insertSession(env.DB, session.row, MAX_SESSIONS))) throw badCredentials();
   await succeeded();
 
-  return json({ user: { email } }, 200, await startSession(env, user.id, hash, now));
+  return json({ user: { email } }, 200, session.headers);
 }
 
-export async function reset(request: Request, env: Env, now: number): Promise<Response> {
+export async function reset(request: Request, env: Env, clock: () => number): Promise<Response> {
   const { body, email, authKey } = await readCredentials(request);
   if (typeof body.recoveryCode !== 'string') throw badRequest('복구 코드를 입력해 주세요.');
-  const succeeded = await limitAttempts(request, env, email, now);
+  const now = clock();
+  const succeeded = await limitAttempts(request, env, 'reset', email, now);
 
   const user = await db.findUserByEmail(env.DB, email);
   const given = await hashRecoveryCode(body.recoveryCode);
@@ -137,11 +165,11 @@ export async function reset(request: Request, env: Env, now: number): Promise<Re
   if (!user || !matches) throw badRecovery();
 
   const password = await newPassword(authKey);
-  if (!(await db.replaceCredentials(env.DB, user.id, given, password))) throw badRecovery();
+  const session = await newSession(user.id, password.hash, now);
+  if (!(await db.replaceCredentials(env.DB, user.id, given, password, session.row))) throw badRecovery();
   await succeeded();
 
-  const headers = await startSession(env, user.id, password.hash, now);
-  return json({ user: { email }, recoveryCode: password.recoveryCode }, 200, headers);
+  return json({ user: { email }, recoveryCode: password.recoveryCode }, 200, session.headers);
 }
 
 export async function logout(request: Request, env: Env): Promise<Response> {
@@ -153,7 +181,7 @@ export async function logout(request: Request, env: Env): Promise<Response> {
   });
 }
 
-export async function me(request: Request, env: Env, now: number): Promise<Response> {
-  const { email } = await requireUser(request, env, now);
+export async function me(request: Request, env: Env, clock: () => number): Promise<Response> {
+  const { email } = await requireUser(request, env, clock());
   return json({ user: { email } });
 }

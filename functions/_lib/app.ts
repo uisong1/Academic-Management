@@ -2,7 +2,8 @@ import { login, logout, me, reset, signup } from './auth';
 import type { Env } from './env';
 import { ApiError, json } from './http';
 
-type Handler = (request: Request, env: Env, now: number) => Promise<Response>;
+/** 시각은 epoch ms. 본문을 기다린 뒤의 시각이 필요해서 값 대신 시계를 넘긴다. */
+type Handler = (request: Request, env: Env, clock: () => number) => Promise<Response>;
 
 const routes = new Map<string, Handler>([
   ['POST /api/auth/signup', signup],
@@ -12,7 +13,12 @@ const routes = new Map<string, Handler>([
   ['GET /api/me', me],
 ]);
 
-export async function handleApi(request: Request, env: Env, now = Date.now()): Promise<Response> {
+export async function handleApi(
+  request: Request,
+  env: Env,
+  now: number | (() => number) = Date.now,
+): Promise<Response> {
+  const clock = typeof now === 'function' ? now : () => now;
   try {
     const url = new URL(request.url);
     // 다른 사이트가 쿠키를 실어 보내는 요청을 막는다.
@@ -21,7 +27,7 @@ export async function handleApi(request: Request, env: Env, now = Date.now()): P
     }
     const handler = routes.get(`${request.method} ${url.pathname}`);
     if (!handler) throw new ApiError(404, 'not_found', '찾을 수 없는 주소예요.');
-    return await handler(request, env, now);
+    return await handler(request, env, clock);
   } catch (error) {
     if (error instanceof ApiError) {
       return json({ error: { code: error.code, message: error.message } }, error.status);

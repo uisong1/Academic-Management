@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleApi } from '../functions/_lib/app';
 import { sha256Hex } from '../functions/_lib/crypto';
+import * as db from '../functions/_lib/db/accounts';
 import { ORIGIN, cookieOf, createTestApi, randomHex } from './helpers/api';
 
 const MINUTE = 60 * 1000;
@@ -229,7 +230,8 @@ describe('실패 제한', () => {
   it('IP당 31번째 실패는 429이고, 성공한 요청은 세지 않는다', async () => {
     const { authKey } = await api.signup(EMAIL);
     for (let i = 0; i < 5; i++) expect((await login(EMAIL, authKey)).status).toBe(200);
-    for (let i = 0; i < 30; i++) expect((await login(`u${i}@example.com`, randomHex())).status).toBe(401);
+    // 위의 가입 1번도 같은 IP 횟수에 남는다.
+    for (let i = 0; i < 29; i++) expect((await login(`u${i}@example.com`, randomHex())).status).toBe(401);
     await expectError(await login('u30@example.com', randomHex()), 429, 'too_many_attempts');
     expect((await login(EMAIL, authKey, { ip: '198.51.100.7' })).status).toBe(200);
   });
@@ -256,7 +258,7 @@ describe('실패 제한', () => {
     await login('b@example.com', randomHex(), { now: now + 15 * MINUTE, ip: '198.51.100.1' });
     const keys = await api.db.prepare('SELECT key FROM auth_attempts').all<{ key: string }>();
     expect(keys.results).toHaveLength(2);
-    expect((keys.results as { key: string }[]).map((r) => r.key)).not.toContain(await sha256Hex(`email:${EMAIL}`));
+    expect((keys.results as { key: string }[]).map((r) => r.key)).not.toContain(await sha256Hex(`login:${EMAIL}`));
   });
 });
 
@@ -298,4 +300,210 @@ describe('요청 검사와 오류', () => {
     expect(log).toHaveBeenCalled();
     log.mockRestore();
   });
+});
+
+/** release를 부를 때까지 본문이 도착하지 않는 요청. */
+function slowBody(data: unknown) {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      await gate;
+      controller.enqueue(new TextEncoder().encode(JSON.stringify(data)));
+      controller.close();
+    },
+  });
+  return { stream, release };
+}
+
+describe('느린 본문', () => {
+  it('본문을 늦게 보내도 횟수는 확인하는 때의 시각으로 센다', async () => {
+    let time = Date.now();
+    const clock = () => time;
+    const pending = Array.from({ length: 12 }, () => {
+      const { stream, release } = slowBody({ email: EMAIL, authKey: randomHex() });
+      return { release, response: api.call('POST', '/api/auth/login', { body: stream, now: clock }) };
+    });
+    time += 20 * MINUTE;
+    const statuses: number[] = [];
+    for (const [i, { release, response }] of pending.entries()) {
+      release();
+      statuses.push((await response).status);
+      // 사이에 끼는 다른 요청이 지난 창의 행을 지운다.
+      await login(`other${i}@example.com`, randomHex(), { now: time, ip: '198.51.100.9' });
+    }
+    expect(statuses).toEqual([...Array(10).fill(401), 429, 429]);
+  });
+
+  it('초대 코드 만료도 본문을 다 읽은 때를 기준으로 본다', async () => {
+    const inviteCode = await api.addInvite();
+    let time = Date.now();
+    const { stream, release } = slowBody({ email: EMAIL, authKey: randomHex(), inviteCode });
+    const response = api.call('POST', '/api/auth/signup', { body: stream, now: () => time });
+    time += 2 * 60 * MINUTE;
+    release();
+    await expectError(await response, 403, 'signup_closed');
+    expect(await userCount()).toBe(0);
+  });
+});
+
+describe('IPv6는 /64로 센다', () => {
+  const failTimes = async (count: number, ip: (i: number) => string) => {
+    for (let i = 0; i < count; i++) {
+      expect((await login(`u${i}@example.com`, randomHex(), { ip: ip(i) })).status).toBe(401);
+    }
+  };
+  const statusFrom = async (ip: string) => (await login('last@example.com', randomHex(), { ip })).status;
+
+  it('같은 /64의 주소는 횟수를 함께 쓰고 다른 /64는 따로 쓴다', async () => {
+    await failTimes(30, (i) => `2001:db8:1:2::${(i + 1).toString(16)}`);
+    expect(await statusFrom('2001:0DB8:0001:0002:ffff:ffff:ffff:ffff')).toBe(429);
+    expect(await statusFrom('2001:db8:1:3::1')).toBe(401);
+  });
+
+  it('::가 앞쪽 64비트에 걸쳐도 같게 읽는다', async () => {
+    await failTimes(30, (i) => `2001:db8::${(i + 1).toString(16)}`);
+    expect(await statusFrom('2001:db8:0:0:1:2:3:4')).toBe(429);
+    expect(await statusFrom('2001:db8:0:1::1')).toBe(401);
+  });
+
+  it('IPv4를 품은 주소는 그 IPv4 하나로 센다', async () => {
+    await failTimes(30, () => '::ffff:198.51.100.1');
+    expect(await statusFrom('198.51.100.1')).toBe(429);
+    expect(await statusFrom('::ffff:c633:6401')).toBe(429);
+    expect(await statusFrom('::ffff:198.51.100.2')).toBe(401);
+  });
+});
+
+describe('횟수 되돌리기', () => {
+  const WINDOW = 15 * MINUTE;
+  const row = () => api.db.prepare('SELECT count, window_start FROM auth_attempts').first();
+
+  it('같은 창의 행만 빼고, 0 아래로 내려가지 않는다', async () => {
+    const first = await db.addAttempt(api.db, 'k', 1000, WINDOW);
+    expect(first).toEqual({ count: 1, windowStart: 1000 });
+    await db.addAttempt(api.db, 'k', 1000 + WINDOW, WINDOW);
+    await db.removeAttempt(api.db, 'k', first.windowStart);
+    expect(await row()).toEqual({ count: 1, window_start: 1000 + WINDOW });
+    await db.removeAttempt(api.db, 'k', 1000 + WINDOW);
+    await db.removeAttempt(api.db, 'k', 1000 + WINDOW);
+    expect(await row()).toEqual({ count: 0, window_start: 1000 + WINDOW });
+  });
+});
+
+it('확인하는 사이에 비밀번호가 바뀐 로그인은 401이고 쿠키가 없다', async () => {
+  const { authKey } = await api.signup(EMAIL);
+  const real = api.db;
+  api.env.DB = {
+    batch: real.batch.bind(real),
+    prepare: (sql: string) => {
+      const statement = real.prepare(sql);
+      if (!sql.startsWith('SELECT id, pw_salt')) return statement;
+      return {
+        bind: (...values: unknown[]) => ({
+          first: async () => {
+            const user = await statement.bind(...values).first();
+            await real.prepare("UPDATE users SET pw_hash = 'changed'").run();
+            return user;
+          },
+        }),
+      };
+    },
+  } as unknown as typeof real;
+  const res = await login(EMAIL, authKey);
+  await expectError(res, 401, 'bad_credentials');
+  expect(res.headers.get('Set-Cookie')).toBeNull();
+});
+
+describe('비밀번호 변경과 세션 생성은 함께 된다', () => {
+  const failOn = (event: string) =>
+    api.db.prepare(`CREATE TRIGGER fail BEFORE ${event} BEGIN SELECT RAISE(ABORT, 'boom'); END`).run();
+  let log: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => { log = vi.spyOn(console, 'error').mockImplementation(() => {}); });
+  afterEach(() => { log.mockRestore(); });
+
+  it('가입에서 세션을 못 만들면 사용자도 없고 초대 코드도 남는다', async () => {
+    const inviteCode = await api.addInvite();
+    await failOn('INSERT ON sessions');
+    expect((await signup({ inviteCode })).status).toBe(500);
+    expect(await userCount()).toBe(0);
+    expect(await api.db.prepare('SELECT used_at FROM signup_invites').first()).toEqual({ used_at: null });
+  });
+
+  it('공개 가입에서 세션을 못 만들면 사용자도 없다', async () => {
+    api.env.SIGNUP_OPEN = 'true';
+    await failOn('INSERT ON sessions');
+    expect((await signup({})).status).toBe(500);
+    expect(await userCount()).toBe(0);
+  });
+
+  it('복구에서 세션을 못 만들면 이전 비밀번호와 코드가 그대로다', async () => {
+    const { authKey, recoveryCode } = await api.signup(EMAIL);
+    await failOn('INSERT ON sessions');
+    expect((await reset(EMAIL, recoveryCode, randomHex())).status).toBe(500);
+    await api.db.prepare('DROP TRIGGER fail').run();
+    expect((await login(EMAIL, authKey)).status).toBe(200);
+    expect((await reset(EMAIL, recoveryCode, randomHex())).status).toBe(200);
+  });
+
+  it('횟수 정리가 실패해도 가입과 복구는 새 코드를 돌려준다', async () => {
+    await failOn('DELETE ON auth_attempts');
+    const signed = await signup({ inviteCode: await api.addInvite() });
+    expect(signed.status).toBe(201);
+    const { recoveryCode } = (await signed.json()) as { recoveryCode: string };
+    const changed = await reset(EMAIL, recoveryCode, randomHex());
+    expect(changed.status).toBe(200);
+    expect(await changed.json()).toHaveProperty('recoveryCode');
+    expect((await me(cookieOf(changed))).status).toBe(200);
+  });
+});
+
+it('로그인이 막혀도 복구는 된다', async () => {
+  const { recoveryCode } = await api.signup(EMAIL);
+  for (let i = 0; i < 10; i++) await login(EMAIL, randomHex());
+  await expectError(await login(EMAIL, randomHex()), 429, 'too_many_attempts');
+  expect((await reset(EMAIL, recoveryCode, randomHex())).status).toBe(200);
+});
+
+it('로그인하면 만료된 세션을 지우고 최신 20개만 남긴다', async () => {
+  const { authKey } = await api.signup(EMAIL);
+  await api.signup('b@example.com');
+  const userId = (await api.db.prepare('SELECT id FROM users WHERE email = ?').bind(EMAIL).first<{ id: string }>())!.id;
+  const now = Date.now();
+  const add = (hash: string, createdAt: number, expiresAt: number) =>
+    api.db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').bind(hash, userId, createdAt, expiresAt).run();
+  await add('expired', now - MINUTE, now - 1);
+  for (let i = 0; i < 25; i++) await add(`s${i}`, now - DAY + i, now + DAY);
+
+  const res = await login(EMAIL, authKey, { now: now + 1000 });
+  const { results } = await api.db.prepare('SELECT token_hash FROM sessions WHERE user_id = ?').bind(userId).all();
+  const hashes = (results as { token_hash: string }[]).map((r) => r.token_hash);
+  expect(hashes).toHaveLength(20);
+  expect(hashes).not.toContain('expired');
+  // 방금 만든 것, 가입 때 만든 것, 그다음 최신 18개(s7~s24).
+  expect(hashes).not.toContain('s6');
+  expect(hashes).toContain('s7');
+  expect((await me(cookieOf(res))).status).toBe(200);
+  expect(await api.db.prepare('SELECT COUNT(*) AS n FROM sessions').first()).toEqual({ n: 21 });
+});
+
+it('Content-Length가 없어도 64KB를 넘으면 그만 읽고 413이다', async () => {
+  let sent = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      sent += 1;
+      controller.enqueue(new Uint8Array(16 * 1024));
+      if (sent === 1000) controller.close();
+    },
+  });
+  await expectError(await api.call('POST', '/api/auth/login', { body: stream }), 413, 'too_large');
+  expect(sent).toBeLessThan(20);
+});
+
+it('공개 가입은 성공한 것까지 세어 IP당 31번째를 429로 막는다', async () => {
+  api.env.SIGNUP_OPEN = 'true';
+  for (let i = 0; i < 29; i++) expect((await signup({ email: `u${i}@example.com` })).status).toBe(201);
+  await expectError(await signup({ email: 'u0@example.com' }), 409, 'email_taken');
+  await expectError(await signup({ email: 'u29@example.com' }), 429, 'too_many_attempts');
+  expect(await userCount()).toBe(29);
 });
