@@ -1,0 +1,125 @@
+import { toIcs } from '../../shared/ics';
+import { FREE_IMPORTS, type ItemInput, type Me } from '../../shared/types';
+import { validateCourseName, validateItem, validatePatch } from '../../shared/validate';
+import { requireUser } from './auth';
+import * as db from './db/schedule';
+import type { Env } from './env';
+import { ApiError, json, noContent, readJson } from './http';
+
+const MAX_IMPORT_ITEMS = 50;
+// 모든 칸을 한도까지 채운 50개가 들어가는 크기.
+const MAX_IMPORT_BYTES = 256 * 1024;
+
+const badRequest = (message: string) => new ApiError(400, 'bad_request', message);
+const itemNotFound = () => new ApiError(404, 'not_found', '일정을 찾을 수 없어요.');
+const courseNotFound = () => new ApiError(404, 'not_found', '과목을 찾을 수 없어요.');
+const limitReached = () =>
+  new ApiError(409, 'limit_reached', `일정은 ${db.MAX_ITEMS}개, 과목은 ${db.MAX_COURSES}개까지 저장할 수 있어요.`);
+
+function parsed<T extends { ok: true }>(result: T | { ok: false; message: string }): T {
+  if (!result.ok) throw badRequest(result.message);
+  return result;
+}
+
+const imports = (used: number) => ({ used, limit: FREE_IMPORTS });
+
+export async function me(request: Request, env: Env, clock: () => number): Promise<Response> {
+  const user = await requireUser(request, env, clock());
+  const body: Me = { user: { email: user.email }, imports: imports(await db.countImports(env.DB, user.id)) };
+  return json(body);
+}
+
+export async function listItems(request: Request, env: Env, clock: () => number): Promise<Response> {
+  const user = await requireUser(request, env, clock());
+  return json({ items: await db.listItems(env.DB, user.id) });
+}
+
+export async function createItem(request: Request, env: Env, clock: () => number): Promise<Response> {
+  const user = await requireUser(request, env, clock());
+  const { item: input } = parsed(validateItem(await readJson(request)));
+  const item = await db.insertItem(env.DB, user.id, input, clock());
+  if (!item) throw limitReached();
+  return json({ item }, 201);
+}
+
+export async function getItem(request: Request, env: Env, clock: () => number, id: string): Promise<Response> {
+  const user = await requireUser(request, env, clock());
+  const item = await db.findItem(env.DB, user.id, id);
+  if (!item) throw itemNotFound();
+  return json({ item });
+}
+
+export async function updateItem(request: Request, env: Env, clock: () => number, id: string): Promise<Response> {
+  const user = await requireUser(request, env, clock());
+  const { patch } = parsed(validatePatch(await readJson(request)));
+  const item = await db.updateItem(env.DB, user.id, id, patch, clock());
+  if (item) return json({ item });
+
+  // 바꾸지 못한 까닭을 고른다.
+  const current = await db.findItem(env.DB, user.id, id);
+  if (!current) throw itemNotFound();
+  if (patch.done && (patch.kind ?? current.kind) === 'exam') throw badRequest('시험은 완료로 표시할 수 없어요.');
+  throw limitReached();
+}
+
+export async function deleteItem(request: Request, env: Env, clock: () => number, id: string): Promise<Response> {
+  const user = await requireUser(request, env, clock());
+  if (!(await db.deleteItem(env.DB, user.id, id))) throw itemNotFound();
+  return noContent();
+}
+
+export async function listCourses(request: Request, env: Env, clock: () => number): Promise<Response> {
+  const user = await requireUser(request, env, clock());
+  return json({ courses: await db.listCourses(env.DB, user.id) });
+}
+
+export async function renameCourse(request: Request, env: Env, clock: () => number, id: string): Promise<Response> {
+  const user = await requireUser(request, env, clock());
+  const { name } = parsed(validateCourseName(await readJson(request)));
+  try {
+    const course = await db.renameCourse(env.DB, user.id, id, name);
+    if (!course) throw courseNotFound();
+    return json({ course });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('UNIQUE constraint failed: courses.user_id, courses.name')) {
+      throw new ApiError(409, 'course_exists', '같은 이름의 과목이 이미 있어요.');
+    }
+    throw error;
+  }
+}
+
+export async function deleteCourse(request: Request, env: Env, clock: () => number, id: string): Promise<Response> {
+  const user = await requireUser(request, env, clock());
+  if (await db.deleteEmptyCourse(env.DB, user.id, id)) return noContent();
+  if (!(await db.courseExists(env.DB, user.id, id))) throw courseNotFound();
+  throw new ApiError(409, 'course_in_use', '일정이 있는 과목은 지울 수 없어요. 일정을 먼저 옮기거나 지워 주세요.');
+}
+
+export async function importItems(request: Request, env: Env, clock: () => number): Promise<Response> {
+  const user = await requireUser(request, env, clock());
+  const body = await readJson(request, MAX_IMPORT_BYTES);
+  const id = typeof body.id === 'string' ? body.id.toLowerCase() : '';
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) throw badRequest('요청 형식이 올바르지 않아요.');
+  if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > MAX_IMPORT_ITEMS) {
+    throw badRequest(`일정은 한 번에 1개에서 ${MAX_IMPORT_ITEMS}개까지 저장할 수 있어요.`);
+  }
+  const items: ItemInput[] = body.items.map((value) => parsed(validateItem(value)).item);
+
+  const { saved, created, used } = await db.saveImport(env.DB, user.id, id, items, clock(), FREE_IMPORTS);
+  if (saved === null) {
+    if (used < FREE_IMPORTS) throw limitReached();
+    throw new ApiError(403, 'import_limit', `무료 가져오기 ${FREE_IMPORTS}번을 모두 썼어요. 직접 입력은 계속할 수 있어요.`);
+  }
+  return json({ saved, imports: imports(used) }, created ? 201 : 200);
+}
+
+export async function calendar(request: Request, env: Env, clock: () => number): Promise<Response> {
+  const user = await requireUser(request, env, clock());
+  return new Response(toIcs(await db.listItems(env.DB, user.id), clock()), {
+    headers: {
+      'Cache-Control': 'no-store',
+      'Content-Type': 'text/calendar; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="schedule.ics"',
+    },
+  });
+}

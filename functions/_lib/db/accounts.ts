@@ -116,6 +116,15 @@ export async function deleteSession(db: D1Database, tokenHash: string): Promise<
   await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
 }
 
+/**
+ * 사용자를 지운다. 세션, 일정, 과목, 가져오기 기록은 외래 키가 함께 지운다.
+ * 확인하는 사이에 비밀번호가 바뀌었다면 지우지 않고 false.
+ */
+export async function deleteUser(db: D1Database, userId: string, pwHash: string): Promise<boolean> {
+  const result = await db.prepare('DELETE FROM users WHERE id = ? AND pw_hash = ?').bind(userId, pwHash).run();
+  return result.meta.changes > 0;
+}
+
 /** 지난 창을 지우고, 횟수를 원자적으로 1 올린 뒤 올린 값과 그 창의 시작을 돌려준다. */
 export async function addAttempt(
   db: D1Database,

@@ -1,0 +1,114 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createTestApi } from './helpers/api';
+import { addItem, dump, get, input, newImport, userIdOf } from './helpers/schedule';
+
+let api: Awaited<ReturnType<typeof createTestApi>>;
+let a: string;
+let b: string;
+let aId: string;
+let bId: string;
+beforeEach(async () => {
+  api = await createTestApi();
+  a = (await api.signup('a@example.com')).cookie;
+  b = (await api.signup('b@example.com')).cookie;
+  aId = await userIdOf(api, 'a@example.com');
+  bId = await userIdOf(api, 'b@example.com');
+});
+afterEach(async () => { await api.dispose(); });
+
+const SECRET = { title: 'A만의비밀과제', courseName: 'A만의비밀과목', place: 'A만의장소' };
+
+describe('남의 일정과 과목', () => {
+  it('B가 A의 번호로 읽고 바꾸고 지워도 404이고 A의 행은 그대로다', async () => {
+    const item = await addItem(api, a, SECRET);
+    await api.call('POST', '/api/imports', { cookie: a, body: newImport() });
+    const before = await dump(api, aId);
+    expect(before.items).toHaveLength(2);
+
+    const attempts: [string, string, unknown?][] = [
+      ['GET', `/api/items/${item.id}`],
+      ['PATCH', `/api/items/${item.id}`, { title: '바꿈' }],
+      ['PATCH', `/api/items/${item.id}`, { done: true }],
+      ['PATCH', `/api/items/${item.id}`, { courseName: 'B의 새 과목' }],
+      ['PATCH', `/api/items/${item.id}`, { kind: 'exam', done: false }],
+      ['DELETE', `/api/items/${item.id}`],
+      ['PATCH', `/api/courses/${item.courseId}`, { name: '바꿈' }],
+      ['DELETE', `/api/courses/${item.courseId}`],
+    ];
+    for (const [method, path, body] of attempts) {
+      const res = await api.call(method, path, { cookie: b, body });
+      expect([method, path, res.status]).toEqual([method, path, 404]);
+      expect(await res.json()).toMatchObject({ error: { code: 'not_found' } });
+    }
+    expect(await dump(api, aId)).toEqual(before);
+    // 거절한 요청이 B에게 빈 과목을 남기지도 않는다.
+    expect((await dump(api, bId)).courses).toEqual([]);
+  });
+
+  it('B의 목록, 과목, 달력 파일에는 A의 것이 없다', async () => {
+    await addItem(api, a, SECRET);
+    expect(await get(api, b, '/api/items')).toEqual({ items: [] });
+    expect(await get(api, b, '/api/courses')).toEqual({ courses: [] });
+    const ics = await (await api.call('GET', '/api/calendar.ics', { cookie: b })).text();
+    expect(ics).not.toContain('A만의');
+    expect(ics).not.toContain('BEGIN:VEVENT');
+  });
+
+  it('본문에 A의 사용자 번호와 과목 번호를 넣어도 B의 것으로만 저장된다', async () => {
+    const item = await addItem(api, a, SECRET);
+    const before = await dump(api, aId);
+    const forged = { userId: aId, user_id: aId, courseId: item.courseId, course_id: item.courseId, id: item.id };
+
+    const mine = await addItem(api, b, { ...forged, courseName: SECRET.courseName });
+    expect(mine.id).not.toBe(item.id);
+    expect(mine.courseId).not.toBe(item.courseId);
+    expect((await api.call('PATCH', `/api/items/${mine.id}`, { cookie: b, body: { ...forged, title: '새 제목' } })).status).toBe(200);
+    const imported = await api.call('POST', '/api/imports', {
+      cookie: b,
+      body: { ...forged, id: crypto.randomUUID(), items: [input({ ...forged })] },
+    });
+    expect(imported.status).toBe(201);
+
+    expect(await dump(api, aId)).toEqual(before);
+    const rows = (await dump(api, bId)).items as { user_id: string; course_id: string }[];
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.course_id)).not.toContain(item.courseId);
+  });
+
+  it('A와 B가 같은 가져오기 번호를 써도 각자 저장된다', async () => {
+    const body = newImport();
+    for (const cookie of [a, b]) {
+      const res = await api.call('POST', '/api/imports', { cookie, body });
+      expect(res.status).toBe(201);
+      expect(await res.json()).toEqual({ saved: 1, imports: { used: 1, limit: 5 } });
+    }
+    expect((await dump(api, aId)).items).toHaveLength(1);
+    expect((await dump(api, bId)).items).toHaveLength(1);
+  });
+});
+
+it('로그인 없이는 모든 주소가 401이고 아무것도 바뀌지 않는다', async () => {
+  const item = await addItem(api, a, SECRET);
+  const before = await dump(api);
+  const addresses: [string, string, unknown?][] = [
+    ['GET', '/api/me'],
+    ['GET', '/api/items'],
+    ['POST', '/api/items', input()],
+    ['GET', `/api/items/${item.id}`],
+    ['PATCH', `/api/items/${item.id}`, { title: '바꿈' }],
+    ['DELETE', `/api/items/${item.id}`],
+    ['GET', '/api/courses'],
+    ['PATCH', `/api/courses/${item.courseId}`, { name: '바꿈' }],
+    ['DELETE', `/api/courses/${item.courseId}`],
+    ['POST', '/api/imports', newImport()],
+    ['GET', '/api/calendar.ics'],
+    ['POST', '/api/account/delete', { authKey: 'a'.repeat(64) }],
+  ];
+  for (const [method, path, body] of addresses) {
+    for (const cookie of [undefined, `__Host-session=${'0'.repeat(64)}`]) {
+      const res = await api.call(method, path, { body, cookie });
+      expect([method, path, res.status]).toEqual([method, path, 401]);
+    }
+  }
+  expect(await dump(api)).toEqual(before);
+});

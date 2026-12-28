@@ -1,16 +1,28 @@
-import { login, logout, me, reset, signup } from './auth';
+import { deleteAccount, login, logout, reset, signup } from './auth';
 import type { Env } from './env';
 import { ApiError, json } from './http';
+import * as schedule from './schedule';
 
 /** 시각은 epoch ms. 본문을 기다린 뒤의 시각이 필요해서 값 대신 시계를 넘긴다. */
-type Handler = (request: Request, env: Env, clock: () => number) => Promise<Response>;
+type Handler = (request: Request, env: Env, clock: () => number, id: string) => Promise<Response>;
 
 const routes = new Map<string, Handler>([
   ['POST /api/auth/signup', signup],
   ['POST /api/auth/login', login],
   ['POST /api/auth/logout', logout],
   ['POST /api/auth/reset', reset],
-  ['GET /api/me', me],
+  ['POST /api/account/delete', deleteAccount],
+  ['GET /api/me', schedule.me],
+  ['GET /api/items', schedule.listItems],
+  ['POST /api/items', schedule.createItem],
+  ['GET /api/items/:id', schedule.getItem],
+  ['PATCH /api/items/:id', schedule.updateItem],
+  ['DELETE /api/items/:id', schedule.deleteItem],
+  ['GET /api/courses', schedule.listCourses],
+  ['PATCH /api/courses/:id', schedule.renameCourse],
+  ['DELETE /api/courses/:id', schedule.deleteCourse],
+  ['POST /api/imports', schedule.importItems],
+  ['GET /api/calendar.ics', schedule.calendar],
 ]);
 
 export async function handleApi(
@@ -25,9 +37,11 @@ export async function handleApi(
     if (!['GET', 'HEAD'].includes(request.method) && request.headers.get('Origin') !== url.origin) {
       throw new ApiError(403, 'bad_origin', '허용되지 않은 요청이에요.');
     }
-    const handler = routes.get(`${request.method} ${url.pathname}`);
+    // 일정과 과목 번호는 `:id`로 바꿔 찾는다.
+    const [, base, id = ''] = /^(\/api\/(?:items|courses))\/([^/]+)$/.exec(url.pathname) ?? [];
+    const handler = routes.get(`${request.method} ${base ? `${base}/:id` : url.pathname}`);
     if (!handler) throw new ApiError(404, 'not_found', '찾을 수 없는 주소예요.');
-    return await handler(request, env, clock);
+    return await handler(request, env, clock, id);
   } catch (error) {
     if (error instanceof ApiError) {
       return json({ error: { code: error.code, message: error.message } }, error.status);

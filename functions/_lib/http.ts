@@ -12,10 +12,17 @@ export function json(data: unknown, status = 200, headers?: HeadersInit): Respon
   return Response.json(data, { status, headers: merged });
 }
 
+/** 본문 없는 204. */
+export function noContent(headers?: HeadersInit): Response {
+  const merged = new Headers(headers);
+  merged.set('Cache-Control', 'no-store');
+  return new Response(null, { status: 204, headers: merged });
+}
+
 /** Content-Length가 없거나 틀려도 한도를 넘는 순간 그만 읽는다. */
-async function readLimited(request: Request): Promise<string> {
+async function readLimited(request: Request, maxBytes: number): Promise<string> {
   const tooLarge = () => new ApiError(413, 'too_large', '보낸 내용이 너무 커요.');
-  if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) throw tooLarge();
+  if (Number(request.headers.get('Content-Length')) > maxBytes) throw tooLarge();
   const reader = request.body?.getReader();
   if (!reader) return '';
   const decoder = new TextDecoder();
@@ -25,7 +32,7 @@ async function readLimited(request: Request): Promise<string> {
     const { done, value } = await reader.read();
     if (done) return text + decoder.decode();
     size += value.byteLength;
-    if (size > MAX_BODY_BYTES) {
+    if (size > maxBytes) {
       await reader.cancel();
       throw tooLarge();
     }
@@ -33,8 +40,8 @@ async function readLimited(request: Request): Promise<string> {
   }
 }
 
-export async function readJson(request: Request): Promise<Record<string, unknown>> {
-  const text = await readLimited(request);
+export async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
+  const text = await readLimited(request, maxBytes);
   let body: unknown;
   try {
     body = JSON.parse(text);

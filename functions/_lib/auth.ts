@@ -1,7 +1,7 @@
 import { fromHex, hashRecoveryCode, newRecoveryCode, randomBytes, sha256Hex, timingSafeEqual, toHex } from './crypto';
 import * as db from './db/accounts';
 import type { Env } from './env';
-import { ApiError, clientNetwork, json, readJson } from './http';
+import { ApiError, clientNetwork, json, noContent, readJson } from './http';
 
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
@@ -17,17 +17,21 @@ const signupClosed = () => new ApiError(403, 'signup_closed', '지금은 가입�
 const badCredentials = () => new ApiError(401, 'bad_credentials', '이메일 또는 비밀번호가 맞지 않아요.');
 const badRecovery = () => new ApiError(401, 'bad_recovery', '이메일 또는 복구 코드가 맞지 않아요.');
 
+function readAuthKey(body: Record<string, unknown>): string {
+  const { authKey } = body;
+  if (typeof authKey !== 'string' || !/^[0-9a-f]{64}$/.test(authKey)) {
+    throw badRequest('비밀번호를 다시 입력해 주세요.');
+  }
+  return authKey;
+}
+
 async function readCredentials(request: Request) {
   const body = await readJson(request);
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw badRequest('이메일 주소를 확인해 주세요.');
   }
-  const { authKey } = body;
-  if (typeof authKey !== 'string' || !/^[0-9a-f]{64}$/.test(authKey)) {
-    throw badRequest('비밀번호를 다시 입력해 주세요.');
-  }
-  return { body, email, authKey };
+  return { body, email, authKey: readAuthKey(body) };
 }
 
 const hashAuthKey = (salt: string, authKey: string) => sha256Hex(fromHex(salt + authKey));
@@ -172,16 +176,25 @@ export async function reset(request: Request, env: Env, clock: () => number): Pr
   return json({ user: { email }, recoveryCode: password.recoveryCode }, 200, session.headers);
 }
 
+const expireSession = () => noContent({ 'Set-Cookie': sessionCookie('', 0) });
+
 export async function logout(request: Request, env: Env): Promise<Response> {
   const token = sessionToken(request);
   if (token) await db.deleteSession(env.DB, await sha256Hex(token));
-  return new Response(null, {
-    status: 204,
-    headers: { 'Cache-Control': 'no-store', 'Set-Cookie': sessionCookie('', 0) },
-  });
+  return expireSession();
 }
 
-export async function me(request: Request, env: Env, clock: () => number): Promise<Response> {
-  const { email } = await requireUser(request, env, clock());
-  return json({ user: { email } });
+/** 비밀번호를 다시 확인한다. 같은 비밀 값이므로 로그인과 실패 횟수를 함께 센다. */
+export async function deleteAccount(request: Request, env: Env, clock: () => number): Promise<Response> {
+  const { id, email } = await requireUser(request, env, clock());
+  const authKey = readAuthKey(await readJson(request));
+  const succeeded = await limitAttempts(request, env, 'login', email, clock());
+
+  const user = await db.findUserByEmail(env.DB, email);
+  const hash = await hashAuthKey(user?.pw_salt ?? DUMMY_SALT, authKey);
+  const matches = timingSafeEqual(hash, user?.pw_hash ?? DUMMY_HASH);
+  if (user?.id !== id || !matches || !(await db.deleteUser(env.DB, id, hash))) throw badCredentials();
+  await succeeded();
+
+  return expireSession();
 }
