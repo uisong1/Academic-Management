@@ -38,11 +38,26 @@ describe('남의 일정과 과목', () => {
     for (const [method, path, body] of attempts) {
       const res = await api.call(method, path, { cookie: b, body });
       expect([method, path, res.status]).toEqual([method, path, 404]);
-      expect(await res.json()).toMatchObject({ error: { code: 'not_found' } });
+      const text = await res.text();
+      expect(JSON.parse(text)).toMatchObject({ error: { code: 'not_found' } });
+      // 없는 번호와 상태도 본문도 똑같아야 남의 번호가 있는지 알 수 없다.
+      const missing = path.replace(/[^/]+$/, crypto.randomUUID());
+      const none = await api.call(method, missing, { cookie: b, body });
+      expect([method, path, none.status, await none.text()]).toEqual([method, path, res.status, text]);
     }
     expect(await dump(api, aId)).toEqual(before);
     // 거절한 요청이 B에게 빈 과목을 남기지도 않는다.
     expect((await dump(api, bId)).courses).toEqual([]);
+  });
+
+  it('B가 A의 과목 이름을 이미 가진 이름으로 바꾸려 해도 404다', async () => {
+    const theirs = await addItem(api, a, SECRET);
+    await addItem(api, b, { courseName: 'B의 과목' });
+    const before = await dump(api, aId);
+    const res = await api.call('PATCH', `/api/courses/${theirs.courseId}`, { cookie: b, body: { name: 'B의 과목' } });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ error: { code: 'not_found' } });
+    expect(await dump(api, aId)).toEqual(before);
   });
 
   it('B의 목록, 과목, 달력 파일에는 A의 것이 없다', async () => {

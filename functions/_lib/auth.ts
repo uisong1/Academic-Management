@@ -13,7 +13,7 @@ const DUMMY_SALT = '0'.repeat(32);
 const DUMMY_HASH = '0'.repeat(64);
 
 const badRequest = (message: string) => new ApiError(400, 'bad_request', message);
-const signupClosed = () => new ApiError(403, 'signup_closed', '지금은 가입을 받지 않고 있어요.');
+const signupClosed = () => new ApiError(403, 'signup_closed', '지금은 시험용 주소(@example.com)만 가입할 수 있어요.');
 const badCredentials = () => new ApiError(401, 'bad_credentials', '이메일 또는 비밀번호가 맞지 않아요.');
 const badRecovery = () => new ApiError(401, 'bad_recovery', '이메일 또는 복구 코드가 맞지 않아요.');
 
@@ -47,9 +47,11 @@ async function newPassword(authKey: string) {
   };
 }
 
+/** 이메일로 세는 횟수의 키. 종류마다 따로 센다. */
+const emailKey = (kind: 'login' | 'reset' | 'signup', email: string) => sha256Hex(`${kind}:${email}`);
+
 /** 횟수를 먼저 올리고, 한도를 넘으면 429. */
-async function countAttempt(env: Env, value: string, limit: number, now: number) {
-  const key = await sha256Hex(value);
+async function countAttempt(env: Env, key: string, limit: number, now: number) {
   const { count, windowStart } = await db.addAttempt(env.DB, key, now, ATTEMPT_WINDOW_MS);
   if (count > limit) {
     throw new ApiError(429, 'too_many_attempts', '시도가 너무 많아요. 15분 뒤에 다시 해 주세요.');
@@ -57,8 +59,8 @@ async function countAttempt(env: Env, value: string, limit: number, now: number)
   return { key, windowStart };
 }
 
-const countIp = (request: Request, env: Env, now: number) =>
-  countAttempt(env, `ip:${clientNetwork(request)}`, IP_LIMIT, now);
+const countIp = async (request: Request, env: Env, now: number) =>
+  countAttempt(env, await sha256Hex(`ip:${clientNetwork(request)}`), IP_LIMIT, now);
 
 /** 횟수 정리는 실패해도 이미 끝난 일(새 복구 코드 전달 등)을 막지 않는다. */
 async function bestEffort(cleanup: () => Promise<void>) {
@@ -76,7 +78,7 @@ async function bestEffort(cleanup: () => Promise<void>) {
 async function limitAttempts(request: Request, env: Env, kind: 'login' | 'reset', email: string, now: number) {
   // IP를 먼저 막아야, 막힌 곳에서 남의 이메일 횟수까지 올리지 못한다.
   const ip = await countIp(request, env, now);
-  const mail = await countAttempt(env, `${kind}:${email}`, EMAIL_LIMIT, now);
+  const mail = await countAttempt(env, await emailKey(kind, email), EMAIL_LIMIT, now);
   return () =>
     bestEffort(async () => {
       await db.clearAttempts(env.DB, mail.key);
@@ -120,7 +122,7 @@ export async function signup(request: Request, env: Env, clock: () => number): P
   const inviteCode = typeof body.inviteCode === 'string' ? body.inviteCode.trim() : '';
   // 닫혀 있을 때는 초대받은 시험 계정(@example.com)만 만든다.
   if (!open && (!inviteCode || !email.endsWith('@example.com'))) throw signupClosed();
-  const invite = open ? undefined : await countAttempt(env, `signup:${email}`, EMAIL_LIMIT, now);
+  const invite = open ? undefined : await countAttempt(env, await emailKey('signup', email), EMAIL_LIMIT, now);
 
   const password = await newPassword(authKey);
   const user = { id: crypto.randomUUID(), email, createdAt: now, ...password };
@@ -172,6 +174,8 @@ export async function reset(request: Request, env: Env, clock: () => number): Pr
   const session = await newSession(user.id, password.hash, now);
   if (!(await db.replaceCredentials(env.DB, user.id, given, password, session.row))) throw badRecovery();
   await succeeded();
+  // 새 비밀번호로 바로 들어갈 수 있게 로그인 실패 횟수도 지운다.
+  await bestEffort(async () => db.clearAttempts(env.DB, await emailKey('login', email)));
 
   return json({ user: { email }, recoveryCode: password.recoveryCode }, 200, session.headers);
 }
@@ -193,7 +197,8 @@ export async function deleteAccount(request: Request, env: Env, clock: () => num
   const user = await db.findUserByEmail(env.DB, email);
   const hash = await hashAuthKey(user?.pw_salt ?? DUMMY_SALT, authKey);
   const matches = timingSafeEqual(hash, user?.pw_hash ?? DUMMY_HASH);
-  if (user?.id !== id || !matches || !(await db.deleteUser(env.DB, id, hash))) throw badCredentials();
+  const keys = await Promise.all((['login', 'reset', 'signup'] as const).map((kind) => emailKey(kind, email)));
+  if (user?.id !== id || !matches || !(await db.deleteUser(env.DB, id, hash, keys))) throw badCredentials();
   await succeeded();
 
   return expireSession();

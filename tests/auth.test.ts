@@ -42,6 +42,21 @@ describe('가입', () => {
     expect(await userCount()).toBe(0);
   });
 
+  it('닫혀 있을 때의 거절은 시험 주소만 된다고 알리고, 초대 코드가 맞는지는 드러내지 않는다', async () => {
+    const inviteCode = await api.addInvite();
+    const bodies = await Promise.all(
+      [
+        {},
+        { inviteCode: 'no-such-code' },
+        { email: 'a@naver.com', inviteCode },
+        { email: 'a@naver.com', inviteCode: 'no-such-code' },
+      ].map(async (body) => (await signup(body)).text()),
+    );
+    expect(new Set(bodies).size).toBe(1);
+    expect(JSON.parse(bodies[0]!)).toMatchObject({ error: { code: 'signup_closed' } });
+    expect(bodies[0]).toContain('시험용 주소(@example.com)');
+  });
+
   it('만료된 코드와 이미 쓴 코드는 403이다', async () => {
     const expired = await api.addInvite();
     await api.db.prepare('UPDATE signup_invites SET expires_at = ?').bind(Date.now() - 1).run();
@@ -186,6 +201,15 @@ describe('복구 코드', () => {
     expect((await login(EMAIL, newKey)).status).toBe(200);
     await expectError(await reset(EMAIL, recoveryCode, randomHex()), 401, 'bad_recovery');
     expect((await reset(EMAIL, body.recoveryCode, randomHex())).status).toBe(200);
+  });
+
+  it('복구에 성공하면 잠긴 로그인 횟수도 풀린다', async () => {
+    const { recoveryCode } = await api.signup(EMAIL);
+    for (let i = 0; i < 10; i++) await login(EMAIL, randomHex());
+    await expectError(await login(EMAIL, randomHex()), 429, 'too_many_attempts');
+    const newKey = randomHex();
+    expect((await reset(EMAIL, recoveryCode, newKey)).status).toBe(200);
+    expect((await login(EMAIL, newKey)).status).toBe(200);
   });
 
   it('같은 코드로 동시에 두 번 바꾸면 하나만 성공한다', async () => {

@@ -7,8 +7,12 @@ const MAX_LINE_BYTES = 75;
 const utcStamp = (ms: number) => new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, '');
 const dateValue = (date: string) => date.replaceAll('-', '');
 
+/** 줄바꿈(유니코드 줄 구분 포함)은 `\n`으로 쓰고, 탭을 뺀 나머지 제어 문자는 지운다. */
 const escapeText = (value: string) =>
-  value.replace(/[\\;,]/g, '\\$&').replace(/\r\n|\r|\n/g, '\\n');
+  value
+    .replace(/[\\;,]/g, '\\$&')
+    .replace(/\r\n|[\r\n\u0085\u2028\u2029]/g, '\\n')
+    .replace(/[\x00-\x08\x0B-\x1F\x7F]/g, '');
 
 const utf8Bytes = (char: string) => {
   const code = char.codePointAt(0)!;
@@ -17,18 +21,24 @@ const utf8Bytes = (char: string) => {
 
 /** 75바이트를 넘는 줄은 글자 중간을 자르지 않고 접는다. 이어지는 줄은 공백 한 칸으로 시작한다. */
 function fold(line: string): string {
-  let out = '';
+  // UTF-16 한 칸은 UTF-8로 3바이트를 넘지 않는다.
+  if (line.length * 3 <= MAX_LINE_BYTES) return line;
+  const chunks: string[] = [];
+  let start = 0;
+  let end = 0;
   let size = 0;
   for (const char of line) {
     const bytes = utf8Bytes(char);
     if (size + bytes > MAX_LINE_BYTES) {
-      out += '\r\n ';
+      chunks.push(line.slice(start, end));
+      start = end;
       size = 1;
     }
-    out += char;
+    end += char.length;
     size += bytes;
   }
-  return out;
+  chunks.push(line.slice(start));
+  return chunks.join('\r\n ');
 }
 
 function times({ kind, dueDate, dueTime }: Item): string[] {

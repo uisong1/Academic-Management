@@ -45,6 +45,15 @@ describe('toIcs', () => {
     expect(out).toContain('DESCRIPTION:범위: 1장\\n2장\\n3장\\n제출 방법: 메일\\n제출');
   });
 
+  it('탭을 뺀 제어 문자는 지우고, 유니코드 줄 구분은 줄바꿈으로 바꾼다', () => {
+    const controls = Array.from({ length: 32 }, (_, code) => String.fromCharCode(code))
+      .filter((char) => !'\t\n\r'.includes(char))
+      .join('');
+    const out = lines({ title: `a${controls}\x7Fb\tc`, scope: '1\u00852\u20283\u20294' });
+    expect(out).toContain('SUMMARY:[시험] 자료구조 ab\tc');
+    expect(out).toContain('DESCRIPTION:범위: 1\\n2\\n3\\n4');
+  });
+
   it('모든 줄이 75바이트 이하이고 펴면 원래 글이 된다', () => {
     const scope = '가나다라마바사아자차카타파하'.repeat(20) + '😀'.repeat(30) + 'abc';
     for (const pad of ['', 'a', 'ab']) {

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { sha256Hex } from '../functions/_lib/crypto';
+import { deleteUser } from '../functions/_lib/db/accounts';
 import { createTestApi, randomHex } from './helpers/api';
 import { addItem, dump, get, input, newImport, userIdOf } from './helpers/schedule';
 
@@ -342,6 +344,31 @@ describe('탈퇴', () => {
     expect(await dump(api, otherId)).toEqual(before);
     await expectError(await call('GET', '/api/me'), 401, 'unauthenticated');
     await expectError(await api.call('POST', '/api/auth/login', { body: { email: EMAIL, authKey } }), 401, 'bad_credentials');
+  });
+
+  it('그 이메일의 로그인, 복구, 가입 시도 횟수도 지우고 남의 것은 둔다', async () => {
+    const keys = async () =>
+      ((await api.db.prepare('SELECT key FROM auth_attempts').all<{ key: string }>()).results as { key: string }[])
+        .map((row) => row.key);
+    const mine = await Promise.all(['login', 'reset', 'signup'].map((kind) => sha256Hex(`${kind}:${EMAIL}`)));
+    const post = (path: string, email: string) =>
+      api.call('POST', path, { body: { email, authKey: randomHex(), recoveryCode: '0000', inviteCode: 'guess' } });
+    for (const email of [EMAIL, 'b@example.com']) {
+      for (const path of ['/api/auth/login', '/api/auth/reset', '/api/auth/signup']) await post(path, email);
+    }
+    expect(await keys()).toEqual(expect.arrayContaining(mine));
+
+    expect((await remove(authKey)).status).toBe(204);
+    const left = await keys();
+    expect(left.filter((key) => mine.includes(key))).toEqual([]);
+    expect(left).toContain(await sha256Hex('reset:b@example.com'));
+  });
+
+  it('지우지 못했으면 시도 횟수는 그대로다', async () => {
+    const key = await sha256Hex(`reset:${EMAIL}`);
+    await api.call('POST', '/api/auth/reset', { body: { email: EMAIL, authKey: randomHex(), recoveryCode: '0000' } });
+    expect(await deleteUser(api.db, await userIdOf(api, EMAIL), '0'.repeat(64), [key])).toBe(false);
+    expect(await api.db.prepare('SELECT count FROM auth_attempts WHERE key = ?').bind(key).first()).toEqual({ count: 1 });
   });
 
   it('비밀번호가 틀리면 401이고 지우지 않는다', async () => {
