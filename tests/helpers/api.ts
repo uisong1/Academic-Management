@@ -1,0 +1,72 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { getPlatformProxy } from 'wrangler';
+import { handleApi } from '../../functions/_lib/app';
+import { sha256Hex } from '../../functions/_lib/crypto';
+import type { Env } from '../../functions/_lib/env';
+
+export const ORIGIN = 'https://app.test';
+
+export const randomHex = (bytes = 32) =>
+  Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+export interface CallOptions {
+  /** 문자열은 그대로, 나머지는 JSON으로 보낸다. */
+  body?: unknown;
+  cookie?: string;
+  /** null이면 Origin 헤더를 보내지 않는다. */
+  origin?: string | null;
+  now?: number;
+  ip?: string;
+}
+
+export async function createTestApi() {
+  const proxy = await getPlatformProxy<Record<string, unknown>>({ persist: false, remoteBindings: false });
+  const env = { ...proxy.env } as unknown as Env;
+  const db = env.DB;
+
+  const dir = new URL('../../migrations/', import.meta.url);
+  for (const file of readdirSync(dir).filter((name) => name.endsWith('.sql')).sort()) {
+    const statements = readFileSync(new URL(file, dir), 'utf8')
+      .replace(/--.*$/gm, '')
+      .split(';')
+      .map((sql) => sql.trim())
+      .filter(Boolean);
+    await db.batch(statements.map((sql) => db.prepare(sql)));
+  }
+
+  function call(method: string, path: string, options: CallOptions = {}) {
+    const { body, cookie, origin = ORIGIN, now, ip = '203.0.113.1' } = options;
+    const headers = new Headers({ 'CF-Connecting-IP': ip });
+    if (origin !== null) headers.set('Origin', origin);
+    if (cookie) headers.set('Cookie', cookie);
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    const request = new Request(ORIGIN + path, {
+      method,
+      headers,
+      body: body === undefined || typeof body === 'string' ? body : JSON.stringify(body),
+    });
+    return handleApi(request, env, now);
+  }
+
+  async function addInvite() {
+    const code = randomHex(16);
+    await db
+      .prepare('INSERT INTO signup_invites (code_hash, expires_at) VALUES (?, ?)')
+      .bind(await sha256Hex(code), Date.now() + 60 * 60 * 1000)
+      .run();
+    return code;
+  }
+
+  async function signup(email: string) {
+    const authKey = randomHex();
+    const res = await call('POST', '/api/auth/signup', { body: { email, authKey, inviteCode: await addInvite() } });
+    if (res.status !== 201) throw new Error(`가입 실패 ${res.status}: ${await res.text()}`);
+    const { recoveryCode } = (await res.json()) as { recoveryCode: string };
+    return { cookie: cookieOf(res), recoveryCode, authKey };
+  }
+
+  return { env, db, call, addInvite, signup, dispose: () => proxy.dispose() };
+}
+
+/** Set-Cookie에서 다음 요청에 실을 `이름=값` 부분만 꺼낸다. */
+export const cookieOf = (res: Response) => (res.headers.get('Set-Cookie') ?? '').split(';')[0]!;
