@@ -85,6 +85,7 @@
 .post article .byline, .byline { margin: 0 0 2rem; color: var(--muted); font-size: 0.9375rem; }
 .post-list .byline { margin: 0; }
 .post article table { display: block; overflow-x: auto; margin-block: 1.5rem; font-size: 1rem; line-height: 1.6; }
+.post article tbody th { color: var(--ink); }
 .post article td, .post article th { min-width: 3.5rem; }
 .post article tr > :first-child { min-width: 6.5rem; }
 .post article img { margin-block: 1.5rem; }

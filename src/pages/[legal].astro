@@ -1,0 +1,26 @@
+---
+import Site from '../layouts/Site.astro';
+import Privacy from '../legal/Privacy.astro';
+import Terms from '../legal/Terms.astro';
+import { LEGAL_DATE, LEGAL_PREVIEW, LEGAL_READY, SITE_NAME, longDate } from '../site';
+
+export function getStaticPaths() {
+  // 운영자 정보가 없으면 주소 자체를 만들지 않는다.
+  if (!LEGAL_READY && !LEGAL_PREVIEW) return [];
+  return [
+    { params: { legal: 'privacy' }, props: { title: '개인정보처리방침' } },
+    { params: { legal: 'terms' }, props: { title: '이용약관' } },
+  ];
+}
+const { legal } = Astro.params;
+const { title } = Astro.props;
+---
+<Site title={`${title} | ${SITE_NAME}`} description={`${SITE_NAME}의 ${title}이에요. 무엇을 저장하고 어떻게 지우는지, 서비스를 쓸 때의 약속을 적었어요.`} noindex={LEGAL_PREVIEW}>
+  <main class="post">
+    <article>
+      <h1>{title}</h1>
+      <p class="byline">{LEGAL_READY ? `${longDate(LEGAL_DATE)}부터 시행` : '초안이에요. 아직 시행하지 않아요.'}</p>
+      {legal === 'privacy' ? <Privacy /> : <Terms />}
+    </article>
+  </main>
+</Site>
