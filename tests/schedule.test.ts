@@ -41,7 +41,7 @@ describe('일정', () => {
     const { item } = (await res.json()) as { item: Listed };
     expect(item).toEqual({
       id: expect.any(String), courseId: expect.any(String), done: false, kind: 'exam', title: '중간고사', courseName: '운영체제',
-      dueDate: '2027-04-20', dueTime: '23:59', place: '301호', scope: '', submitMethod: '강의실 제출',
+      dueDate: '2027-04-20', dueTime: '23:59', place: '301호', scope: '', submitMethod: '강의실 제출', sourceKey: null,
     });
     expect(await get(api, cookie, `/api/items/${item.id}`)).toEqual({ item });
     expect(await items()).toEqual([item]);
@@ -299,6 +299,86 @@ describe('가져오기', () => {
       console.error = log;
     }
     expect([await count('items'), await count('courses'), await count('imports')]).toEqual([0, 0, 0]);
+  });
+});
+
+describe('캘린더 파일에서 가져오기', () => {
+  const key = (c: string) => c.repeat(64);
+  const run = (items: unknown[], updates?: unknown[], id: string = crypto.randomUUID()) =>
+    call('POST', '/api/imports', { id, items, ...(updates && { updates }) });
+  const list = async () => (await get<{ items: (Listed & { sourceKey: string | null })[] }>(api, cookie, '/api/items')).items;
+  const saved = async (res: Response) => ((await res.json()) as { saved: number }).saved;
+
+  it('같은 sourceKey는 한 번만 만든다. 없으면 null이고 몇 개든 만든다', async () => {
+    const same = input({ sourceKey: key('a') });
+    expect(await saved(await run([same, same, input(), input()]))).toBe(3);
+    const again = await run([same, input({ sourceKey: key('b'), courseName: '새 과목' })]);
+    expect([again.status, await saved(again)]).toEqual([201, 1]);
+    expect((await list()).map((item) => item.sourceKey).sort()).toEqual([key('a'), key('b'), null, null]);
+    expect(await saved(await run([input({ sourceKey: key('a'), courseName: '안 생길 과목' })]))).toBe(0);
+    expect(await count('courses')).toBe(2);
+  });
+
+  it('새 일정과 바뀐 일정을 한 번에 저장하고 횟수는 1이다. 날짜와 시각만 바뀐다', async () => {
+    const { id } = await addItem(api, cookie, { title: '과제 1' });
+    await call('PATCH', `/api/items/${id}`, { done: true });
+    const importId = crypto.randomUUID();
+    const body = [
+      [input({ title: '새 과제', sourceKey: key('a') })],
+      [{ itemId: id, dueDate: '2027-05-01', dueTime: null, title: '바꿔치기', done: false }],
+    ] as const;
+    const res = await run([...body[0]], [...body[1]], importId);
+    expect([res.status, await res.json()]).toEqual([201, { saved: 2, imports: { used: 1, limit: 5 } }]);
+    expect((await list()).find((item) => item.id === id)).toMatchObject({
+      title: '과제 1', done: true, dueDate: '2027-05-01', dueTime: null,
+    });
+
+    // 다시 보내면 처음과 같은 답이고, 그 뒤에 고친 것을 덮지 않는다.
+    await call('PATCH', `/api/items/${id}`, { dueDate: '2027-06-01' });
+    const again = await run([...body[0]], [...body[1]], importId);
+    expect([again.status, await again.json()]).toEqual([200, { saved: 2, imports: { used: 1, limit: 5 } }]);
+    expect((await list()).find((item) => item.id === id)?.dueDate).toBe('2027-06-01');
+  });
+
+  it('바뀐 일정만 보낼 수 있고, 이미 같은 값이면 세지 않는다', async () => {
+    const { id } = await addItem(api, cookie);
+    expect(await saved(await run([], [{ itemId: id, dueDate: '2027-04-20', dueTime: '23:59' }]))).toBe(0);
+    expect(await saved(await run([], [{ itemId: id, dueDate: '2027-04-21', dueTime: '23:59' }]))).toBe(1);
+  });
+
+  it('없는 일정 번호가 하나라도 있으면 404이고 아무것도 저장하지 않는다', async () => {
+    const { id } = await addItem(api, cookie);
+    const before = await dump(api);
+    const res = await run(
+      [input({ courseName: '새 과목' })],
+      [{ itemId: id, dueDate: '2027-05-01', dueTime: null }, { itemId: crypto.randomUUID(), dueDate: '2027-05-01', dueTime: null }],
+    );
+    await expectError(res, 404, 'not_found');
+    expect(await dump(api)).toEqual(before);
+  });
+
+  it.each([
+    ['짧은 sourceKey', [input({ sourceKey: 'a'.repeat(63) })], undefined],
+    ['대문자 sourceKey', [input({ sourceKey: 'A'.repeat(64) })], undefined],
+    ['UID 원문', [input({ sourceKey: 'event-assignment-1' })], undefined],
+    ['둘 다 빔', [], []],
+    ['합쳐서 51개', Array.from({ length: 50 }, () => input()), [{ itemId: 'x', dueDate: '2027-05-01', dueTime: null }]],
+    ['목록이 아닌 updates', [input()], {}],
+    ['틀린 날짜', [], [{ itemId: 'x', dueDate: '2027-02-30', dueTime: null }]],
+    ['시각 칸 없음', [], [{ itemId: 'x', dueDate: '2027-05-01' }]],
+    ['번호 없음', [], [{ dueDate: '2027-05-01', dueTime: null }]],
+    ['같은 일정 두 번', [], Array(2).fill({ itemId: 'x', dueDate: '2027-05-01', dueTime: null })],
+  ])('%s → 400이고 저장하지 않는다', async (_name, items, updates) => {
+    await expectError(await run(items, updates as unknown[]), 400, 'bad_request');
+    expect([await count('items'), await count('imports')]).toEqual([0, 0]);
+  });
+
+  it('한도 뒤에는 updates만 보내도 403이고 그대로다', async () => {
+    const { id } = await addItem(api, cookie);
+    for (let i = 0; i < 5; i++) await run([input()]);
+    const before = await dump(api);
+    await expectError(await run([], [{ itemId: id, dueDate: '2027-05-01', dueTime: null }]), 403, 'import_limit');
+    expect(await dump(api)).toEqual(before);
   });
 });
 

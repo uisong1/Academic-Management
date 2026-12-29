@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { deriveAuthKey } from '../src/app/authKey.ts';
 
 const STEP_MS = 10_000;
-const TOTAL_MS = 110_000;
+const TOTAL_MS = 150_000;
 const OUT = fileURLToPath(new URL('./output/', import.meta.url));
 
 function stop(message) {
@@ -77,6 +77,31 @@ const NOTICE = [
   '',
   `시험 범위는 ${korean(day(7))}에 알려드리겠습니다. ${MARK2}`,
 ].join('\n');
+
+// 시험에 쓰려고 지어낸 캘린더 파일. 표식은 UID와 설명에만 두어 요청에 실리면 안 된다.
+const stamp = (date) => date.replaceAll('-', '');
+const calendar = (events) =>
+  [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    ...events.flatMap(([uid, summary, date, ...more]) => [
+      'BEGIN:VEVENT',
+      `UID:${uid}-${MARK}`,
+      `SUMMARY:${summary}`,
+      `DTSTART;TZID=Asia/Seoul:${stamp(date)}T180000`,
+      `DESCRIPTION:안내 ${MARK}`,
+      ...more,
+      'END:VEVENT',
+    ]),
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n');
+const fileEvents = (deadline) => [
+  ['event-assignment-1', '파일 과제 [알고리즘]', deadline],
+  ['exam-2', '파일 중간고사 [알고리즘]', day(12)],
+  ['old-3', '지난 과제 [알고리즘]', day(-3)],
+  ['gone-4', '취소된 퀴즈', day(8), 'STATUS:CANCELLED'],
+];
 
 const assert = (condition, message) => {
   if (!condition) throw new Error(message);
@@ -204,6 +229,81 @@ async function removeAccount(account) {
   } finally {
     await page.context().close();
   }
+}
+
+async function fileSteps(page) {
+  const sent = [];
+  const record = (request) => sent.push(`${decodeURIComponent(request.url())} ${request.postData() ?? ''}`);
+  page.context().on('request', record);
+  const review = dialog(page, '읽은 일정 확인');
+  const choose = async (text) => {
+    await button(page, '공지 붙여넣기').click();
+    await page
+      .getByLabel('캘린더 파일(.ics) 고르기')
+      .setInputFiles({ name: 'calendar.ics', mimeType: 'text/calendar', buffer: Buffer.from(text) });
+  };
+  const used = async () => (await call(page, 'GET', '/api/me')).body.imports.used;
+  const dates = async () => (await itemsOf(page)).map(({ title, dueDate }) => [title, dueDate]);
+
+  await step('캘린더 파일의 새 일정 저장, 지난 것과 취소된 것은 뺌', async () => {
+    await choose(calendar(fileEvents(day(6))));
+    await review.getByText('파일에서 새 일정 2개를 읽었어요.').waitFor();
+    await review.getByText('지난 일정 1개는 뺐어요.').waitFor();
+    await review.getByText('취소됐거나 날짜가 없어 뺀 일정 1개').waitFor();
+    await button(review, '2개 저장').click();
+    await closed(page);
+    await page.getByText('2개를 저장했어요.').waitFor();
+    same(await dates(), [['파일 과제', day(6)], ['파일 중간고사', day(12)]], '저장한 일정');
+    same((await itemsOf(page))[0].courseName, '알고리즘', '과목');
+  });
+
+  await step('같은 파일을 다시 고르면 새로 바뀐 일정이 없고 횟수를 쓰지 않음', async () => {
+    await choose(calendar(fileEvents(day(6))));
+    await review.getByText('새로 바뀐 일정이 없어요.').waitFor();
+    await review.getByText('이미 있는 일정 2개').waitFor();
+    same(await review.getByRole('button', { name: /저장/ }).count(), 0, '저장 버튼');
+    await review.locator('.modal-foot').getByRole('button', { name: '닫기' }).click();
+    await closed(page);
+    same(await used(), 1, '쓴 횟수');
+  });
+
+  await step('마감이 바뀐 파일은 하나만 보이고, 고른 뒤에 바뀜', async () => {
+    await choose(calendar(fileEvents(day(7))));
+    await review.getByRole('heading', { name: '바뀐 일정 1개' }).waitFor();
+    same(await review.locator('.changed li').count(), 1, '바뀐 줄');
+    const pick = review.getByRole('checkbox', { name: '파일 과제 바꾸기' });
+    assert(!(await pick.isChecked()), '처음부터 골라져 있어요');
+    await button(review, '0개 저장').click();
+    await review.getByText('바꿀 일정을 골라 주세요.').waitFor();
+    same(await dates(), [['파일 과제', day(6)], ['파일 중간고사', day(12)]], '고르기 전 일정');
+    await pick.check();
+    await button(review, '1개 저장').click();
+    await closed(page);
+    same(await dates(), [['파일 과제', day(7)], ['파일 중간고사', day(12)]], '바꾼 뒤 일정');
+    same(await used(), 2, '쓴 횟수');
+  });
+
+  await step('달력 파일이 아니면 이유를 알리고 그대로, 파일 고르기는 Tab으로 감', async () => {
+    await choose('<!doctype html><title>로그인</title>');
+    const add = dialog(page, '공지 붙여넣기');
+    await add.getByText('캘린더 파일이 아니거나').waitFor();
+    same((await itemsOf(page)).length, 2, '일정 수');
+    await page.getByLabel('공지 글').focus();
+    let reached = false;
+    for (let i = 0; i < 6 && !reached; i++) {
+      await page.keyboard.press('Tab');
+      reached = await page.evaluate(() => document.activeElement.type === 'file');
+    }
+    assert(reached, 'Tab으로 파일 고르기에 갈 수 없어요');
+    await button(add, '닫기').click();
+    await closed(page);
+  });
+
+  await step('파일 속 표식이 어떤 요청에도 없음', async () => {
+    page.context().off('request', record);
+    same(sent.filter((each) => each.includes('/api/imports ')).length, 2, '가져오기 요청 수');
+    same(sent.filter((each) => each.includes(MARK)).length, 0, '표식이 든 요청 수');
+  });
 }
 
 async function flow() {
@@ -457,6 +557,8 @@ async function flow() {
       }
       same(await itemsOf(page), before, 'A의 일정');
     });
+    current = other;
+    await fileSteps(other);
   }
 
   current = page;

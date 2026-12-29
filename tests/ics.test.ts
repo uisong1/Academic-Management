@@ -4,7 +4,7 @@ import type { Item } from '../shared/types';
 import { isRealDate, validateItem } from '../shared/validate';
 
 const item = (over: Partial<Item> = {}): Item => ({
-  id: 'i1', courseId: 'c1', done: false, kind: 'exam', title: '중간고사', courseName: '자료구조',
+  id: 'i1', courseId: 'c1', done: false, sourceKey: null, kind: 'exam', title: '중간고사', courseName: '자료구조',
   dueDate: '2027-04-20', dueTime: '15:00', place: '', scope: '', submitMethod: '', ...over,
 });
 const NOW = Date.parse('2027-03-01T01:02:03Z');

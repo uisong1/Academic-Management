@@ -1,5 +1,5 @@
 import { MSG, type Candidate } from '../../shared/parse/types';
-import type { ItemInput, Kind } from '../../shared/types';
+import type { ImportItem, ItemInput, Kind } from '../../shared/types';
 import { validateItem } from '../../shared/validate';
 import { onlyShown } from './draft';
 
@@ -22,12 +22,14 @@ export interface ImportRow {
   timeIncomplete?: boolean;
   /** 손으로 넣은 줄이면 보고 적을 원문 */
   source?: string;
+  /** 캘린더 파일에서 온 줄 */
+  sourceKey?: string;
 }
 
 /** ready만 저장된다. check는 확인을 기다리고, blocked는 칸이 비었거나 틀렸다. */
 export type RowState = 'ready' | 'check' | 'blocked' | 'removed';
 
-const row = (id: string, read: RowInput, checks: string[], source?: string): ImportRow => ({
+export const row = (id: string, read: RowInput, checks: string[], source?: string): ImportRow => ({
   id,
   input: read,
   read,
@@ -116,21 +118,30 @@ export function countRows(rows: ImportRow[]): Record<RowState, number> {
 const readyRows = (rows: ImportRow[]) => rows.filter((each) => rowState(each) === 'ready');
 
 /** 저장할 수 있는 줄만 서버로 보낼 모양으로 바꾼다. */
-export const toInputs = (rows: ImportRow[], course: string): ItemInput[] =>
-  readyRows(rows).map(({ input, read }) => {
+export const toInputs = (rows: ImportRow[], course: string): ImportItem[] =>
+  readyRows(rows).map(({ input, read, sourceKey }) => {
     const checked = validateItem({ ...onlyShown(input, read), courseName: input.courseName.trim() || course });
     if (!checked.ok) throw new Error(checked.message);
-    return checked.item;
+    return sourceKey ? { ...checked.item, sourceKey } : checked.item;
   });
 
-/** 지금 저장할 수 없는 까닭과 고칠 곳 */
-export function saveError(rows: ImportRow[], course: string): { field: 'rows' | 'course'; message: string } | null {
+/** 지금 저장할 수 없는 까닭과 고칠 곳. updates는 바꾸기로 고른 일정 수다. */
+export function saveError(
+  rows: ImportRow[],
+  course: string,
+  updates = 0,
+): { field: 'rows' | 'course'; message: string } | null {
   const ready = readyRows(rows);
-  if (ready.length === 0) return { field: 'rows', message: '저장할 수 있는 줄이 없어요. 위의 줄을 먼저 확인해 주세요.' };
-  if (ready.length > MAX_IMPORT_ITEMS) {
+  const total = ready.length + updates;
+  if (total === 0) {
+    const message =
+      rows.length > 0 ? '저장할 수 있는 줄이 없어요. 위의 줄을 먼저 확인해 주세요.' : '바꿀 일정을 골라 주세요.';
+    return { field: 'rows', message };
+  }
+  if (total > MAX_IMPORT_ITEMS) {
     return {
       field: 'rows',
-      message: `한 번에 ${MAX_IMPORT_ITEMS}개까지 저장할 수 있어요. ${ready.length - MAX_IMPORT_ITEMS}개를 빼 주세요.`,
+      message: `한 번에 ${MAX_IMPORT_ITEMS}개까지 저장할 수 있어요. ${total - MAX_IMPORT_ITEMS}개를 빼 주세요.`,
     };
   }
   if (!course.trim() && ready.some(({ input }) => !input.courseName.trim())) {

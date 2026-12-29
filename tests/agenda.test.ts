@@ -10,6 +10,7 @@ const item = (id: string, dueDate: string, dueTime: string | null = null, extra:
   id,
   courseId: `c${serial++}`,
   courseName: '운영체제',
+  sourceKey: null,
   kind: 'assignment',
   title: id,
   dueDate,

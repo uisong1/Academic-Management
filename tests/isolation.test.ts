@@ -102,6 +102,32 @@ describe('남의 일정과 과목', () => {
   });
 });
 
+describe('남의 일정을 캘린더 파일로 바꾸기', () => {
+  it('B가 updates에 A의 일정 번호를 넣으면 404이고 A와 B는 그대로다', async () => {
+    const mine = await addItem(api, b);
+    const theirs = await addItem(api, a);
+    const before = await dump(api);
+    const res = await api.call('POST', '/api/imports', {
+      cookie: b,
+      body: {
+        ...newImport(),
+        updates: [mine.id, theirs.id].map((itemId) => ({ itemId, dueDate: '2027-05-01', dueTime: null })),
+      },
+    });
+    expect(res.status).toBe(404);
+    expect(await dump(api)).toEqual(before);
+  });
+
+  it('A와 B는 같은 sourceKey를 각자 가진다', async () => {
+    const body = newImport([input({ sourceKey: 'a'.repeat(64) })]);
+    for (const cookie of [a, b]) {
+      const res = await api.call('POST', '/api/imports', { cookie, body });
+      expect(await res.json()).toMatchObject({ saved: 1 });
+      expect((await get<{ items: unknown[] }>(api, cookie, '/api/items')).items).toHaveLength(1);
+    }
+  });
+});
+
 it('로그인 없이는 모든 주소가 401이고 아무것도 바뀌지 않는다', async () => {
   const item = await addItem(api, a, SECRET);
   const before = await dump(api);

@@ -2,17 +2,20 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { SubmitEvent } from 'react';
 import { formatDate } from '../../shared/kst';
 import { readNotice } from '../../shared/parse';
-import { FREE_IMPORTS, type Course, type ItemInput } from '../../shared/types';
+import { FREE_IMPORTS, type Course, type ImportItem, type ImportUpdate, type Item } from '../../shared/types';
 import { isRealDate } from '../../shared/validate';
+import { ChangedRows } from './ChangedRows';
+import { FileChoice, type ReadFile } from './FileChoice';
+import { sortEvents, toChanges, toFileRow, type ChangedRow } from './icsRows';
 import { CourseButtons, ItemFields } from './ItemFields';
 import {
-  blankRow, countRows, editRow, openChecks, problemOf, rowState, saveError, toInputs, toRow,
+  MAX_IMPORT_ITEMS, blankRow, countRows, editRow, openChecks, problemOf, rowState, saveError, toInputs, toRow,
   type ImportRow, type RowInput,
 } from './importRows';
 import { Button, ErrorText, Field, Modal, useAction, useInline } from './ui';
 import { useBackButton } from './useBackButton';
 
-/** 붙여넣은 글과 고치던 줄. 화면의 메모리에만 두고 어디에도 저장하지 않는다. */
+/** 붙여넣은 글이나 고른 파일에서 읽어 고치던 줄. 화면의 메모리에만 두고 어디에도 저장하지 않는다. */
 export interface PasteDraft {
   step: 'text' | 'rows';
   text: string;
@@ -26,6 +29,10 @@ export interface PasteDraft {
   open: string[];
   /** 응답을 받지 못해 저장됐는지 모른다. 알 때까지 줄을 고치지 못하게 한다. */
   unsure: boolean;
+  /** 줄을 캘린더 파일에서 읽었으면 그 결과. 파일 내용은 두지 않는다. */
+  file: { skipped: string[]; past: number; same: number; more: number } | null;
+  /** 파일에서 날짜나 시각이 달라진 일정 */
+  changed: ChangedRow[];
 }
 
 export const EMPTY_PASTE: PasteDraft = {
@@ -38,12 +45,58 @@ export const EMPTY_PASTE: PasteDraft = {
   skipped: [],
   open: [],
   unsure: false,
+  file: null,
+  changed: [],
 };
 
 const MAX_TEXT = 40_000;
 const KIND = { exam: '시험', assignment: '과제' } as const;
 
 type Update = (change: (draft: PasteDraft) => PasteDraft) => void;
+
+/** 파일에서 무엇을 읽고 무엇을 뺐는지 */
+function FileSummary({
+  found,
+  changed,
+  skipped,
+  past,
+  same,
+  more,
+  onBack,
+}: NonNullable<PasteDraft['file']> & { found: number; changed: number; onBack: () => void }) {
+  return (
+    <div className="review-head">
+      {found > 0 ? (
+        <p>
+          <strong>파일에서 새 일정 {found}개를 읽었어요.</strong> 저장하기 전에 과목, 날짜, 시각, 종류를 확인해 주세요.
+        </p>
+      ) : (
+        changed > 0 && (
+          <p>
+            <strong>새 일정은 없고, 바뀐 일정이 있어요.</strong>
+          </p>
+        )
+      )}
+      {more > 0 && (
+        <p>
+          새 일정이 {more}개 더 있어요. 가까운 {MAX_IMPORT_ITEMS}개만 보여 드려요. 저장한 뒤 파일을 다시 고르면 이어서
+          가져올 수 있어요.
+        </p>
+      )}
+      {past > 0 && <p>지난 일정 {past}개는 뺐어요.</p>}
+      {same > 0 && <p>이미 있는 일정 {same}개</p>}
+      {skipped.length > 0 && (
+        <details className="source">
+          <summary>취소됐거나 날짜가 없어 뺀 일정 {skipped.length}개</summary>
+          <p className="source-text">{skipped.join('\n')}</p>
+        </details>
+      )}
+      <Button look="text" onClick={onBack}>
+        다른 파일 고르기
+      </Button>
+    </div>
+  );
+}
 
 function LimitReached({ onManual }: { onManual: () => void }) {
   return (
@@ -229,6 +282,7 @@ export function PasteImport({
   update,
   courses,
   today,
+  items,
   left,
   onSave,
   onManual,
@@ -238,14 +292,16 @@ export function PasteImport({
   update: Update;
   courses: Course[];
   today: string;
+  /** 지금 저장돼 있는 일정. 파일의 일정과 견준다. */
+  items: Item[];
   /** 남은 무료 가져오기. 아직 모르면 null */
   left: number | null;
   /** 실패하면 던진다. 글과 줄은 그대로 남는다. */
-  onSave: (importId: string, items: ItemInput[], leftOver: number) => Promise<void>;
+  onSave: (importId: string, items: ImportItem[], updates: ImportUpdate[], leftOver: number) => Promise<void>;
   onManual: () => void;
   onClose: () => void;
 }) {
-  const { text, course, rows, skipped, unsure } = draft;
+  const { text, course, rows, skipped, unsure, file, changed } = draft;
   const asking = useInline<'discard'>();
   const { busy, error, setError, run } = useAction();
   const form = useRef<HTMLFormElement>(null);
@@ -276,7 +332,7 @@ export function PasteImport({
     }));
 
   function keepOpen() {
-    if (!text.trim() && rows.length === 0) return false;
+    if (!text.trim() && rows.length === 0 && changed.length === 0) return false;
     if (asking.mode !== 'discard') asking.open('discard');
     return true;
   }
@@ -302,6 +358,24 @@ export function PasteImport({
       rows: items.map((item) => toRow(crypto.randomUUID(), item)),
       skipped: lines.map((line) => ({ line, added: false })),
       open: [],
+      file: null,
+      changed: [],
+    });
+  }
+
+  function showFile({ events, skipped: titles }: ReadFile) {
+    const sorted = sortEvents(events, items, today);
+    const shown = sorted.fresh.slice(0, MAX_IMPORT_ITEMS);
+    next.current = 'h2';
+    set({
+      step: 'rows',
+      readText: null,
+      importId: crypto.randomUUID(),
+      rows: shown.map((event) => toFileRow(crypto.randomUUID(), event)),
+      skipped: [],
+      open: [],
+      file: { skipped: titles, past: sorted.past, same: sorted.same, more: sorted.fresh.length - shown.length },
+      changed: toChanges(sorted.changed),
     });
   }
 
@@ -315,6 +389,12 @@ export function PasteImport({
     });
   }
 
+  const counts = countRows(rows);
+  const waiting = counts.check + counts.blocked;
+  const updates = changed
+    .filter(({ picked }) => picked)
+    .map(({ item, dueDate, dueTime }) => ({ itemId: item.id, dueDate, dueTime }));
+
   function save() {
     if (busy) return;
     if (!unsure) {
@@ -325,26 +405,25 @@ export function PasteImport({
         setOpen(half.id, true);
         return setError('시각을 끝까지 적거나 비워 주세요.');
       }
-      const problem = saveError(rows, course);
+      const problem = saveError(rows, course, updates.length);
       if (problem) {
         if (problem.field === 'course') form.current?.querySelector<HTMLElement>('[name="course"]')?.focus();
         return setError(problem.message);
       }
     }
-    void run(() => onSave(draft.importId, toInputs(rows, course), counts.check + counts.blocked));
+    void run(() => onSave(draft.importId, toInputs(rows, course), updates, waiting));
   }
 
-  const counts = countRows(rows);
-  const waiting = counts.check + counts.blocked;
   const found = rows.filter(({ source }) => source === undefined).length;
   const limited = left === 0 && !unsure;
+  const nothing = !!file && rows.length === 0 && changed.length === 0;
 
   const discard = (
     <div role="group" aria-label="닫기 확인">
       <p>
         {unsure
           ? '저장됐는지 아직 확인하지 못했어요. 닫으면 목록에서 직접 확인해 주세요.'
-          : '붙여넣은 글과 고친 내용이 사라져요. 버리고 닫을까요?'}
+          : `${file ? '파일에서 읽은' : '붙여넣은 글과 고친'} 내용이 사라져요. 버리고 닫을까요?`}
       </p>
       <div className="actions">
         <Button look="danger" onClick={onClose}>
@@ -363,6 +442,7 @@ export function PasteImport({
       name="course"
       maxLength={60}
       autoComplete="off"
+      hint={draft.step === 'rows' && file && '과목이 없는 일정에 넣어요.'}
       value={course}
       onChange={(event) => set({ course: event.target.value })}
     />
@@ -398,6 +478,7 @@ export function PasteImport({
                 {courseField}
                 <CourseButtons courses={courses} value={course} onPick={(name) => set({ course: name })} />
               </div>
+              <FileChoice onRead={showFile} />
             </>
           )}
           <div className="modal-foot" ref={asking.area} hidden={limited && asking.mode !== 'discard'}>
@@ -406,8 +487,8 @@ export function PasteImport({
               discard
             ) : (
               <>
-                {draft.readText !== null && text !== draft.readText && rows.length > 0 && (
-                  <p>글이 바뀌어서 다시 찾으면 앞서 고친 줄은 사라져요.</p>
+                {(file || (draft.readText !== null && text !== draft.readText)) && rows.length > 0 && (
+                  <p>{file ? '일정을 새로 찾으면' : '글이 바뀌어서 다시 찾으면'} 앞서 고친 줄은 사라져요.</p>
                 )}
                 <div className="actions">
                   <button type="submit" className="button primary">
@@ -432,37 +513,58 @@ export function PasteImport({
       {/* 칸에서 Enter를 눌러도 저장하지 않는다. 모든 줄을 본 뒤 저장 버튼을 누르게 한다. */}
       <form ref={form} onSubmit={(event) => event.preventDefault()} noValidate className="modal-body review-body">
         <fieldset disabled={unsure || busy} className="review-fields">
-          <div className="review-head">
-            {found > 0 ? (
-              <p>
-                <strong>일정 {found}개를 찾았어요.</strong> 저장하기 전에 날짜, 시각, 종류, 장소, 범위, 제출 방법을 원문과 견줘 주세요.
-              </p>
-            ) : (
-              <>
+          {file ? (
+            <FileSummary
+              {...file}
+              found={rows.length}
+              changed={changed.length}
+              onBack={() => {
+                next.current = '[type="file"]';
+                set({ step: 'text' });
+              }}
+            />
+          ) : (
+            <div className="review-head">
+              {found > 0 ? (
                 <p>
-                  <strong>일정을 찾지 못했어요.</strong> 날짜와 시험, 과제라는 말이 함께 있어야 찾을 수 있어요.
+                  <strong>일정 {found}개를 찾았어요.</strong> 저장하기 전에 날짜, 시각, 종류, 장소, 범위, 제출 방법을 원문과 견줘 주세요.
                 </p>
-                <Button look="primary" onClick={onManual}>
-                  직접 입력하기
+              ) : (
+                <>
+                  <p>
+                    <strong>일정을 찾지 못했어요.</strong> 날짜와 시험, 과제라는 말이 함께 있어야 찾을 수 있어요.
+                  </p>
+                  <Button look="primary" onClick={onManual}>
+                    직접 입력하기
+                  </Button>
+                </>
+              )}
+              <div className="source-tools">
+                <details className="source">
+                  <summary>붙여넣은 글 보기</summary>
+                  <p className="source-text">{draft.readText}</p>
+                </details>
+                <Button
+                  look="text"
+                  onClick={() => {
+                    next.current = '[name="notice"]';
+                    set({ step: 'text' });
+                  }}
+                >
+                  글 고치기
                 </Button>
-              </>
-            )}
-            <div className="source-tools">
-              <details className="source">
-                <summary>붙여넣은 글 보기</summary>
-                <p className="source-text">{draft.readText}</p>
-              </details>
-              <Button
-                look="text"
-                onClick={() => {
-                  next.current = '[name="notice"]';
-                  set({ step: 'text' });
-                }}
-              >
-                글 고치기
-              </Button>
+              </div>
             </div>
-          </div>
+          )}
+          {changed.length > 0 && (
+            <ChangedRows
+              changed={changed}
+              today={today}
+              onPick={(id, picked) =>
+                set({ changed: changed.map((each) => (each.item.id === id ? { ...each, picked } : each)) })
+              }
+            />
+          )}
           {rows.length > 0 && (
             <>
               {courseField}
@@ -515,17 +617,27 @@ export function PasteImport({
           )}
         </fieldset>
 
-        {(rows.length > 0 || asking.mode === 'discard') && (
+        {(rows.length > 0 || changed.length > 0 || nothing || asking.mode === 'discard') && (
           <div className="modal-foot" ref={asking.area}>
-            {!(limited && rows.length > 0) && <ErrorText>{error}</ErrorText>}
+            {!(limited && !nothing) && <ErrorText>{error}</ErrorText>}
             {asking.mode === 'discard' ? (
               discard
+            ) : nothing ? (
+              // 저장할 것이 없으므로 횟수를 쓰지 않는다.
+              <div className="actions">
+                <Button look="primary" onClick={onClose}>
+                  닫기
+                </Button>
+                <p>
+                  <strong>새로 바뀐 일정이 없어요.</strong>
+                </p>
+              </div>
             ) : limited ? (
               <LimitReached onManual={onManual} />
             ) : (
               <div className="actions save-rows">
                 <Button look="primary" busy={busy} onClick={save}>
-                  {busy ? '저장하는 중' : unsure ? '저장 다시 확인하기' : `${counts.ready}개 저장`}
+                  {busy ? '저장하는 중' : unsure ? '저장 다시 확인하기' : `${counts.ready + updates.length}개 저장`}
                 </Button>
                 <p role="status">
                   {waiting > 0 ? (

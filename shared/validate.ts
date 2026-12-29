@@ -1,4 +1,4 @@
-import type { ItemInput, Kind } from './types';
+import type { ImportItem, ImportUpdate, ItemInput, Kind } from './types';
 
 type Result<K extends string, T> = ({ ok: true } & Record<K, T>) | { ok: false; message: string };
 
@@ -99,4 +99,23 @@ export function validatePatch(value: unknown): Result<'patch', ItemPatch> {
 
 export function validateCourseName(value: unknown): Result<'name', string> {
   return attempt('name', value, (object) => fields.courseName(object.name));
+}
+
+/** 가져오는 새 일정. 있으면 sourceKey까지 본다. */
+export function validateImportItem(value: unknown): Result<'item', ImportItem> {
+  const checked = validateItem(value);
+  if (!checked.ok) return checked;
+  const { sourceKey } = value as Record<string, unknown>;
+  if (sourceKey === undefined) return checked;
+  if (typeof sourceKey !== 'string' || !/^[0-9a-f]{64}$/.test(sourceKey)) {
+    return { ok: false, message: '요청 형식이 올바르지 않아요.' };
+  }
+  return { ok: true, item: { ...checked.item, sourceKey } };
+}
+
+export function validateImportUpdate(value: unknown): Result<'update', ImportUpdate> {
+  return attempt('update', value, ({ itemId, dueDate, dueTime }) => {
+    if (typeof itemId !== 'string' || !itemId || itemId.length > 64) throw new Invalid('요청 형식이 올바르지 않아요.');
+    return { itemId, dueDate: fields.dueDate(dueDate), dueTime: fields.dueTime(dueTime) };
+  });
 }

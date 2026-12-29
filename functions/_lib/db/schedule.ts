@@ -1,12 +1,12 @@
 // 모든 함수는 세션에서 얻은 userId를 받고, 모든 문장에 user_id 조건을 건다.
-import type { Course, Item, ItemInput } from '../../../shared/types';
+import type { Course, ImportItem, ImportUpdate, Item, ItemInput } from '../../../shared/types';
 import type { ItemPatch } from '../../../shared/validate';
 
 export const MAX_ITEMS = 1000;
 export const MAX_COURSES = 200;
 
 const SELECT_ITEMS = `SELECT i.id, i.course_id AS courseId, i.kind, i.title, c.name AS courseName, i.due_date AS dueDate,
-  i.due_time AS dueTime, i.place, i.scope, i.submit_method AS submitMethod, i.done
+  i.due_time AS dueTime, i.place, i.scope, i.submit_method AS submitMethod, i.done, i.source_key AS sourceKey
   FROM items i JOIN courses c ON c.id = i.course_id AND c.user_id = i.user_id WHERE i.user_id = ?`;
 
 type ItemRow = Omit<Item, 'done'> & { done: number };
@@ -195,48 +195,97 @@ export async function countImports(db: D1Database, userId: string): Promise<numb
   return (await db.prepare(IMPORT_COUNT).bind(userId).first<number>('COUNT(*)'))!;
 }
 
+// 가져오기는 일정 수만큼 문장을 만들지 않고 JSON 하나를 json_each로 펼친다.
+// ?1은 userId, ?2는 그 JSON이다.
+const field = (name: string) => `json_extract(value, '$.${name}')`;
+/** 같은 sourceKey의 일정이 아직 없는 것 */
+const NEW_ITEMS = `json_each(?2) WHERE (${field('sourceKey')} IS NULL OR ${field('sourceKey')} NOT IN
+  (SELECT source_key FROM items WHERE user_id = ?1 AND source_key IS NOT NULL))`;
+
 /**
- * 한도 검사, 횟수 기록, 일정 저장을 한 transaction으로 한다.
- * saved가 null이면 한도에 걸려 아무것도 저장하지 않은 것이고, created가 false면 전에 저장한 번호다.
+ * 한도 검사, 횟수 기록, 새 일정 저장, 바뀐 일정의 날짜와 시각 고치기를 한 transaction으로 한다.
+ * saved가 null이면 아무것도 저장하지 않은 것이다(missing이면 바꿀 일정이 내 것에 없고, 아니면 한도).
+ * created가 false면 전에 저장한 번호이고, saved는 처음과 같다.
  */
 export async function saveImport(
   db: D1Database,
   userId: string,
   importId: string,
-  items: ItemInput[],
+  items: ImportItem[],
+  updates: ImportUpdate[],
   now: number,
   limit: number,
-): Promise<{ saved: number | null; created: boolean; used: number }> {
-  const names = [...new Set(items.map((item) => item.courseName))];
-  // item_count = -1은 이 transaction 안에서만 있는 "이번에 새로 받은 번호" 표시다.
-  const fresh = 'EXISTS (SELECT 1 FROM imports WHERE user_id = ? AND id = ? AND item_count = -1)';
+): Promise<{ saved: number | null; created: boolean; missing: boolean; used: number }> {
+  const added = JSON.stringify(
+    items.map((item) => ({ ...item, id: crypto.randomUUID(), courseId: crypto.randomUUID() })),
+  );
+  const changes = JSON.stringify(updates);
+  const owned = `SELECT COUNT(*) FROM items WHERE user_id = ?1 AND id IN (SELECT ${field('itemId')} FROM json_each(?2))`;
+  // 음수 item_count는 이 transaction 안에서만 있는 "이번에 새로 받은 번호" 표시다.
+  // -1에서 실제로 날짜나 시각이 달라지는 일정 수를 뺀 값을 적어 둔다.
+  const fresh = 'EXISTS (SELECT 1 FROM imports WHERE user_id = ?1 AND id = ?3 AND item_count < 0)';
 
-  const results = await db.batch<{ saved: number; used: number }>([
+  const results = await db.batch<{ saved: number; used: number; owned: number }>([
     db
       .prepare(
-        `INSERT INTO imports (user_id, id, item_count, created_at) SELECT ?1, ?2, -1, ?3
-         WHERE (SELECT COUNT(*) FROM imports WHERE user_id = ?1) < ?4
-         AND (SELECT COUNT(*) FROM items WHERE user_id = ?1) + ?5 <= ${MAX_ITEMS}
+        `INSERT INTO imports (user_id, id, item_count, created_at)
+         SELECT ?1, ?3, -1 - (SELECT COUNT(*) FROM items i JOIN json_each(?4) u
+             ON i.id = json_extract(u.value, '$.itemId') WHERE i.user_id = ?1
+             AND (i.due_date IS NOT json_extract(u.value, '$.dueDate')
+               OR i.due_time IS NOT json_extract(u.value, '$.dueTime'))), ?5
+         WHERE (SELECT COUNT(*) FROM imports WHERE user_id = ?1) < ?6
+         AND (SELECT COUNT(*) FROM items WHERE user_id = ?1) + (SELECT COUNT(*) FROM ${NEW_ITEMS}) <= ${MAX_ITEMS}
          AND (SELECT COUNT(*) FROM courses WHERE user_id = ?1)
-           + (SELECT COUNT(*) FROM json_each(?6) WHERE value NOT IN (SELECT name FROM courses WHERE user_id = ?1))
+           + (SELECT COUNT(DISTINCT ${field('courseName')}) FROM ${NEW_ITEMS}
+              AND ${field('courseName')} NOT IN (SELECT name FROM courses WHERE user_id = ?1))
            <= ${MAX_COURSES}
+         AND (SELECT COUNT(*) FROM items WHERE user_id = ?1
+              AND id IN (SELECT ${field('itemId')} FROM json_each(?4))) = json_array_length(?4)
          ON CONFLICT (user_id, id) DO NOTHING`,
       )
-      .bind(userId, importId, now, limit, items.length, JSON.stringify(names)),
-    ...names.map((name) => addCourseStatement(db, userId, name, now, fresh, userId, importId)),
-    ...items.map((item) => addItemStatement(db, userId, crypto.randomUUID(), item, now, fresh, userId, importId)),
+      .bind(userId, added, importId, changes, now, limit),
     db
-      .prepare('UPDATE imports SET item_count = ? WHERE user_id = ? AND id = ? AND item_count = -1')
-      .bind(items.length, userId, importId),
+      .prepare(
+        `INSERT INTO courses (id, user_id, name, created_at)
+         SELECT ${field('courseId')}, ?1, ${field('courseName')}, ?4 FROM ${NEW_ITEMS} AND ${fresh}
+         ON CONFLICT (user_id, name) DO NOTHING`,
+      )
+      .bind(userId, added, importId, now),
     db
-      .prepare('SELECT item_count AS saved FROM imports WHERE user_id = ? AND id = ?')
-      .bind(userId, importId),
+      .prepare(
+        `INSERT INTO items
+           (id, user_id, course_id, kind, title, due_date, due_time, place, scope, submit_method, source_key, created_at)
+         SELECT ${field('id')}, ?1, (SELECT id FROM courses WHERE user_id = ?1 AND name = ${field('courseName')}),
+           ${field('kind')}, ${field('title')}, ${field('dueDate')}, ${field('dueTime')}, ${field('place')},
+           ${field('scope')}, ${field('submitMethod')}, ${field('sourceKey')}, ?4
+         FROM ${NEW_ITEMS} AND ${fresh} ORDER BY key
+         ON CONFLICT (user_id, source_key) DO NOTHING`,
+      )
+      .bind(userId, added, importId, now),
+    db
+      .prepare(
+        `UPDATE items SET due_date = json_extract(u.value, '$.dueDate'), due_time = json_extract(u.value, '$.dueTime')
+         FROM json_each(?2) AS u
+         WHERE items.user_id = ?1 AND items.id = json_extract(u.value, '$.itemId') AND ${fresh}`,
+      )
+      .bind(userId, changes, importId),
+    db
+      .prepare(
+        `UPDATE imports SET item_count = -1 - item_count
+           + (SELECT COUNT(*) FROM items WHERE user_id = ?1 AND id IN (SELECT ${field('id')} FROM json_each(?2)))
+         WHERE user_id = ?1 AND id = ?3 AND item_count < 0`,
+      )
+      .bind(userId, added, importId),
+    db.prepare('SELECT item_count AS saved FROM imports WHERE user_id = ? AND id = ?').bind(userId, importId),
+    db.prepare(`SELECT (${owned}) AS owned`).bind(userId, changes),
     db.prepare('SELECT COUNT(*) AS used FROM imports WHERE user_id = ?').bind(userId),
   ]);
 
+  const saved = results[5]!.results[0]?.saved ?? null;
   return {
-    saved: results.at(-2)!.results[0]?.saved ?? null,
+    saved,
     created: results[0]!.meta.changes > 0,
-    used: results.at(-1)!.results[0]!.used,
+    missing: saved === null && results[6]!.results[0]!.owned < updates.length,
+    used: results[7]!.results[0]!.used,
   };
 }

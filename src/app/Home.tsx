@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildAgenda, examClashes } from '../../shared/agenda';
 import { formatDate, kstNow, weekday } from '../../shared/kst';
-import type { Course, Item, ItemInput, Kind, Me } from '../../shared/types';
+import type { Course, ImportItem, ImportUpdate, Item, ItemInput, Kind, Me } from '../../shared/types';
 import { Agenda } from './Agenda';
 import { ApiFailure, api, confirmed, isSignedOut, isUnsure, messageOf } from './api';
 import { ReloginDialog } from './AuthScreen';
@@ -237,16 +237,20 @@ export function Home({
     if (filter !== 'all' && saved.some(({ kind }) => kind !== filter)) setFilter('all');
   };
 
-  async function saveImport(id: string, inputs: ItemInput[], leftOver: number) {
+  async function saveImport(id: string, inputs: ImportItem[], updates: ImportUpdate[], leftOver: number) {
     let listed = true;
+    let count = 0;
+    const updated = new Set(updates.map(({ itemId }) => itemId));
+    const changedItems = (items ?? []).filter((item) => updated.has(item.id));
     await change(() =>
       authed(async () => {
         await checkAccount();
         try {
-          const { imports } = await confirmed(
+          const { saved, imports } = await confirmed(
             '저장됐는지 확인하지 못했어요. 다시 눌러도 두 번 저장되지 않아요.',
-            () => api<Pick<Me, 'imports'>>('POST', '/api/imports', { id, items: inputs }),
+            () => api<Pick<Me, 'imports'> & { saved: number }>('POST', '/api/imports', { id, items: inputs, updates }),
           );
+          count = saved;
           setMe((current) => current && { ...current, imports });
         } catch (error) {
           // 로그인이 끊긴 것만으로는 앞서 보낸 요청이 저장됐는지 알 수 없다.
@@ -265,10 +269,10 @@ export function Home({
         }
       }),
     );
-    reveal(inputs);
+    reveal([...inputs, ...changedItems]);
     setNotice({
       text: [
-        `${inputs.length}개를 저장했어요.`,
+        `${count}개를 저장했어요.`,
         leftOver > 0 && `확인하지 않은 ${leftOver}개는 저장하지 않았어요.`,
         !listed && '목록을 새로 받지 못했으니 화면을 새로고침해 주세요.',
       ]
@@ -318,7 +322,7 @@ export function Home({
       setNotice({ text: '저장했어요.' });
     }
     // 붙여넣은 글이나 줄이 남아 있으면 이어서 옮겨 적을 수 있게 돌아간다.
-    if (dialog?.name === 'item' && dialog.fromPaste && (paste.text.trim() || paste.rows.length > 0)) {
+    if (dialog?.name === 'item' && dialog.fromPaste && (paste.text.trim() || paste.rows.length > 0 || paste.changed.length > 0)) {
       setDialog({ name: 'paste' });
     }
     else closePaste();
@@ -507,6 +511,7 @@ export function Home({
           update={setPaste}
           courses={courses ?? []}
           today={now.date}
+          items={items ?? []}
           left={me && Math.max(0, me.imports.limit - me.imports.used)}
           onSave={saveImport}
           onManual={() => setDialog({ name: 'item', fromPaste: true })}

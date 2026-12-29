@@ -1,6 +1,6 @@
 import { toIcs } from '../../shared/ics';
-import { FREE_IMPORTS, type ItemInput, type Me } from '../../shared/types';
-import { validateCourseName, validateItem, validatePatch } from '../../shared/validate';
+import { FREE_IMPORTS, type Me } from '../../shared/types';
+import { validateCourseName, validateImportItem, validateImportUpdate, validateItem, validatePatch } from '../../shared/validate';
 import { requireUser } from './auth';
 import * as db from './db/schedule';
 import type { Env } from './env';
@@ -100,13 +100,22 @@ export async function importItems(request: Request, env: Env, clock: () => numbe
   const body = await readJson(request, MAX_IMPORT_BYTES);
   const id = typeof body.id === 'string' ? body.id.toLowerCase() : '';
   if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) throw badRequest('요청 형식이 올바르지 않아요.');
-  if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > MAX_IMPORT_ITEMS) {
+  const { items: rawItems, updates: rawUpdates = [] } = body;
+  if (!Array.isArray(rawItems) || !Array.isArray(rawUpdates)) throw badRequest('요청 형식이 올바르지 않아요.');
+  const total = rawItems.length + rawUpdates.length;
+  if (total < 1 || total > MAX_IMPORT_ITEMS) {
     throw badRequest(`일정은 한 번에 1개에서 ${MAX_IMPORT_ITEMS}개까지 저장할 수 있어요.`);
   }
-  const items: ItemInput[] = body.items.map((value) => parsed(validateItem(value)).item);
+  const items = rawItems.map((value) => parsed(validateImportItem(value)).item);
+  const updates = rawUpdates.map((value) => parsed(validateImportUpdate(value)).update);
+  if (new Set(updates.map(({ itemId }) => itemId)).size < updates.length) throw badRequest('요청 형식이 올바르지 않아요.');
 
-  const { saved, created, used } = await db.saveImport(env.DB, user.id, id, items, clock(), FREE_IMPORTS);
+  const result = await db.saveImport(env.DB, user.id, id, items, updates, clock(), FREE_IMPORTS);
+  const { saved, created, used } = result;
   if (saved === null) {
+    if (result.missing) {
+      throw new ApiError(404, 'not_found', '바꾸려는 일정 중에 지워진 것이 있어요. 파일을 다시 골라 주세요.');
+    }
     if (used < FREE_IMPORTS) throw limitReached();
     throw new ApiError(403, 'import_limit', `무료 가져오기 ${FREE_IMPORTS}번을 모두 썼어요. 직접 입력은 계속할 수 있어요.`);
   }
