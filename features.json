@@ -41,8 +41,8 @@
         "DB에서 그 사용자의 과목, 일정, 푸시 주소가 0건이다",
         "탈퇴한 사용자의 캘린더 구독 주소가 더는 일정을 주지 않는다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, da0c4e2, docs/verification/2026-12-29-push-security.md",
+      "passes": true
     },
     {
       "id": "AUTH-04",
@@ -66,8 +66,8 @@
         "로그인하지 않은 요청도 모두 거부된다",
         "같은 내용의 자동 테스트가 통과한다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, da0c4e2, docs/verification/2026-12-29-push-security.md",
+      "passes": true
     },
     {
       "id": "ITEM-01",
@@ -212,8 +212,8 @@
         "알림을 거부했거나 지원하지 않으면 .ics 방법이 보인다",
         "알림이 제출을 보장하지 않는다는 문구가 있다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, da0c4e2, docs/verification/2026-12-29-push-security.md",
+      "passes": true
     },
     {
       "id": "PLAN-01",
@@ -461,7 +461,7 @@
         "npm test, npm run typecheck, npm run build의 통과 출력이 있다",
         "배포된 커밋과 시험한 커밋이 같다"
       ],
-      "evidence": "2026-12-29, 7ca9555, docs/verification/2026-12-29-feed.md",
+      "evidence": "2026-12-29, da0c4e2, docs/verification/2026-12-29-push-security.md",
       "passes": true
     },
     {
