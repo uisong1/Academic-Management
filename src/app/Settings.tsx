@@ -107,13 +107,25 @@ function CourseRow({ course, onRename, onDelete }: CourseActions & { course: Cou
   );
 }
 
-function DeleteAccount({ email, authed, onDeleted }: { email: string; authed: Authed; onDeleted: () => void }) {
+function DeleteAccount({
+  email,
+  authed,
+  locked,
+  onDeleted,
+}: {
+  email: string;
+  authed: Authed;
+  /** 다른 요청을 처리하는 동안에는 탈퇴할 수 없다. */
+  locked: boolean;
+  onDeleted: () => void;
+}) {
   const { mode, area, open, close } = useInline<'delete'>();
   const [password, setPassword] = useState('');
   const { busy, error, setError, run } = useAction();
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
+    if (locked) return;
     if (!password) return setError('비밀번호를 넣어 주세요.');
     void run(async () => {
       const authKey = await deriveAuthKey(email, password);
@@ -125,7 +137,7 @@ function DeleteAccount({ email, authed, onDeleted }: { email: string; authed: Au
   if (!mode) {
     return (
       <div ref={area}>
-        <Button look="text" data-opens="delete" onClick={() => open('delete')}>
+        <Button look="text" data-opens="delete" busy={locked} onClick={() => !locked && open('delete')}>
           탈퇴하기
         </Button>
       </div>
@@ -143,7 +155,7 @@ function DeleteAccount({ email, authed, onDeleted }: { email: string; authed: Au
       />
       <ErrorText>{error}</ErrorText>
       <div className="actions">
-        <button type="submit" className="button danger" aria-disabled={busy || undefined}>
+        <button type="submit" className="button danger" aria-disabled={busy || locked || undefined}>
           {busy ? '지우는 중' : '모두 지우고 탈퇴'}
         </button>
         <Button
@@ -242,8 +254,10 @@ export function Settings({
           <h3>계정</h3>
           <p className="email">{email}</p>
           <Button
-            busy={logout.busy}
+            busy={logout.busy || feedBusy}
             onClick={() =>
+              // 처리 중에 계정이 바뀌면 새로 만든 구독 주소를 잃는다.
+              !feedBusy &&
               logout.run(async () => {
                 await api('POST', '/api/auth/logout');
                 onSignedOut();
@@ -256,6 +270,7 @@ export function Settings({
           <DeleteAccount
             email={email}
             authed={authed}
+            locked={feedBusy}
             onDeleted={() => onSignedOut('탈퇴했어요. 저장한 일정도 모두 지웠어요.')}
           />
         </section>

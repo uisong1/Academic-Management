@@ -167,6 +167,7 @@ export function readDoc(source: string, clock: Clock, keepOld: boolean): Doc {
     const make = (a: number, b: number): void => {
       const text = line.slice(a, b);
       if (text.trim() === '') return;
+      const mine = within(dates, a, b);
       units.push({
         text: raw.slice(a, b),
         rest: rest.slice(a, b),
@@ -174,7 +175,8 @@ export function readDoc(source: string, clock: Clock, keepOld: boolean): Doc {
         line: lineNo,
         block,
         sentence,
-        dates: within(dates, a, b),
+        dates: mine,
+        dated: mine.some((d) => !d.weak && !d.today),
         times: within(times, a, b),
         cues: findCues(rest.slice(a, b)),
         dropped: false,

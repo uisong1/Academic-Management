@@ -40,6 +40,7 @@ export const MSG = {
   changed: '일정이 바뀌었다는 말이 있어요. 최신 일정인지 확인해 주세요.',
   cancelled: '취소되거나 없다는 말이 있어요.',
   unsure: '글쓴이도 확실하지 않거나 아직 정해지지 않은 일정이에요.',
+  borrowed: '이름을 다른 날짜가 적힌 줄에서 가져왔어요. 제목을 확인해 주세요.',
   mixed: '날짜가 여러 개라 서로 섞였을 수 있어요.',
   leftover: '읽지 못한 숫자나 시각 표현이 있어요.',
   today: '공지를 쓴 날짜일 수 있어요.',
@@ -85,6 +86,8 @@ export interface Unit {
   /** 같은 문장에서 나온 단위끼리 같은 번호 */
   sentence: number;
   dates: DateToken[];
+  /** 다른 일의 날짜라 dates에서 빠졌더라도, 제 날짜가 적혀 있었는가 */
+  dated: boolean;
   times: TimeToken[];
   cues: Cue[];
   dropped: boolean;

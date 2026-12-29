@@ -9,6 +9,8 @@ export interface Item extends Candidate {
   generic: boolean;
   /** "과제 3"처럼 하나뿐인 일정의 제목 줄에서 종류를 가져왔을 때 그 줄 */
   parent: Unit | null;
+  /** 제목의 말을 가져온, 제 날짜가 있는 다른 단위 */
+  lenders: readonly Unit[];
 }
 
 /** 날짜, 시각, 단서를 빼면 남는 말이 없는 단위인가 */
@@ -38,11 +40,14 @@ export function finish(items: Item[]): Candidate[] {
     const repeated = twin && (isBare(twin.unit) || isBare(it.unit) || plainTitle(twin.title) === name && name.length > 4 && !it.generic);
     if (twin && repeated && (twin.time === null || it.time === null || twin.time === it.time)) {
       if (twin.time === null && it.time !== null) twin.time = it.time;
-      if (it.title.length > twin.title.length && !it.generic) twin.title = it.title;
+      // 이름을 빌려준 바로 그 일정과 합쳐지고 제목도 그대로면, 남는 제목은 빌린 것이 아니다.
+      const longer = it.title.length > twin.title.length && !it.generic;
+      const returned = !longer && it.lenders.every((x) => x === twin.unit);
+      if (longer) twin.title = it.title;
       twin.place ||= it.place;
       twin.scope ||= it.scope;
       twin.submitMethod ||= it.submitMethod;
-      twin.checks.push(...it.checks);
+      twin.checks.push(...(returned ? it.checks.filter((c) => c !== MSG.borrowed) : it.checks));
       continue;
     }
     if (twin) {

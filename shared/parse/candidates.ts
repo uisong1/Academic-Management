@@ -8,7 +8,8 @@ import {
 import { NEW_AFTER } from './owners';
 import { readDoc } from './units';
 import { askedDates, cancelledKinds, ownDates, titleOwnsDate, withoutAsides } from './topics';
-import { cleanTitle, details, phrase, rowName } from './details';
+import { cleanTitle, details, nameAfterKind, namedScopes, ownName, phrase, rowName, scopeFor } from './details';
+import { namesTask, ORDINAL } from './words';
 import { type LeftOut, leftOut, skippedLines } from './skipped';
 import { FILLER, finish, type Item } from './merge';
 
@@ -348,7 +349,7 @@ function readUnit(scan: Scan, trail: Trail, u: Unit, index: number): UnitFacts {
     thing: ownCues.length === 0 ? (/[을를]\s?\u0001/.test(own) ? foreignThing(own) : '') : ownCues.every((c) => c.generic) ? namedThing(own) : '',
     vagueDue: !ownCues.some((c) => c.word === '제출') && !WEAK_WORK.test(own.replace(/까지/g, '')),
     wordy: own.replace(RE_PLACE, '').replace(FILLER, '') !== '',
-    guess: guessKind(own) ?? guessKind(above.map((x) => x.rest).join(' ').slice(0, 500)) ?? 'exam',
+    guess: guessKind(own) ?? guessKind(above.map((x) => x.rest).join(' ').slice(0, 500)) ?? (PAPERWORK.test(own) || /접수|신청|모집/.test(own) ? 'assignment' : 'exam'),
     mentioned: [...new Set([...said.matchAll(/\(([일월화수목금토])\)/g)].map((m) => DAYS.indexOf(m[1]!)))],
     detailsOf: memo((kind) => details(scopeUnits, kind)),
   };
@@ -360,7 +361,7 @@ function followers(units: Unit[], index: number): Unit[] {
   for (let i = index + 1; i < units.length && out.length < 12; i++) {
     const u = units[i]!;
     if (u.dates.length > 0) break;
-    if (u.cues.length > 0 && !DETAIL_LABEL.test(u.text) && u.line !== units[index]!.line) break;
+    if (u.cues.length > 0 && !DETAIL_LABEL.test(u.text) && namedScopes(u).length === 0 && u.line !== units[index]!.line) break;
     out.push(u);
   }
   return out;
@@ -414,8 +415,9 @@ function readDate(scan: Scan, trail: Trail, f: UnitFacts, i: number): Item {
   flag(scan.cancelled.has(kind), MSG.cancelled);
   flag(date === null && checks.length === 0, MSG.noDate);
 
-  const { title, generic, from } = pickTitle(scan, trail, f, d, kind, titleUnit);
-  return { kind, title, date, time, ...f.detailsOf(kind), checks, unit: f.u, generic, parent: from !== f.u && /\d$/.test(title) ? from : null };
+  const { title, generic, from, lenders } = pickTitle(scan, trail, f, d, kind, titleUnit, flag);
+  const more = f.detailsOf(kind);
+  return { kind, title, date, time, place: more.place, scope: scopeFor(more, title), submitMethod: more.submitMethod, checks, unit: f.u, generic, lenders, parent: from !== f.u && /\d$/.test(title) ? from : null };
 }
 
 const afterDate = (u: Unit, d: DateToken): string => {
@@ -660,31 +662,20 @@ function strayTime(scan: Scan, u: Unit, following: Unit | undefined): TimeToken 
 const PLAIN_NAME = /^(?:중간고사|기말고사|시험|퀴즈|과제|숙제|레포트|리포트|보고서)/;
 const noMain = (u: Unit): boolean => spots(u).main.length === 0;
 
-function pickTitle(scan: Scan, trail: Trail, f: UnitFacts, d: DateToken, kind: Kind, titleUnit: Unit): { title: string; generic: boolean; from: Unit } {
+/** 제목으로 쓸 말과 그 말이 적힌 단위. 표시는 다듬은 제목이 아니라 이것을 보고 붙인다. */
+interface Named {
+  text: string;
+  by: readonly Unit[];
+}
+const name = (text: string, ...by: Unit[]): Named => ({ text, by });
+/** 종류 말고는 아무것도 적지 않은 제목. "중간고사: 자료구조 10/20, 운영체제 10/22"의 중간고사 */
+const KIND_ONLY = /^(?:중간고사|기말고사|쪽지시험|시험|퀴즈|과제|숙제|레포트|리포트|보고서)$/;
+
+function pickTitle(scan: Scan, trail: Trail, f: UnitFacts, d: DateToken, kind: Kind, titleUnit: Unit, flag: Flag): Pick<Item, 'title' | 'generic' | 'lenders'> & { from: Unit } {
   const { u } = f;
-  const { heading, last } = trail;
-  let from = titleUnit;
-  let title = phrase(from, kind, d);
-  if (/^(?:시험|과제)$/.test(title) && from === u && heading && !trail.ownBetween && heading.cues.some((c) => c.kind === kind && !c.generic)) {
-    title = phrase(heading, kind, d);
-  }
-  if (from !== u && f.ownCues.length === 0) {
-    const name = rowName(u);
-    if (name && !title.includes(name)) title = `${name} ${title}`.trim();
-  }
-  if (f.thing && (from === u || f.ownCues.length === 0)) return { title: f.thing, generic: true, from: u };
-  if (noMain(from)) {
-    const named =
-      scan.lines.get(u.line)!.find((x) => x.cues.some((c) => c.kind === kind && !c.generic)) ??
-      (last !== null && last.kind === kind && last.unit.block === u.block ? last.unit : null);
-    if (named) {
-      from = named;
-      title = phrase(from, kind, d);
-    } else {
-      const name = rowName(from);
-      if (name.replace(/마감|제출|기한|일시|날짜|까지|\s/g, '').length >= 2) title = name;
-    }
-  }
+  if (f.thing && (titleUnit === u || f.ownCues.length === 0)) return { title: f.thing, generic: true, from: u, lenders: [] };
+  const { from, found } = findName(scan, trail, f, d, kind, titleUnit);
+  let { text: title, by } = found;
   title = title && cleanTitle(title, kind);
   // 제목이 "중간고사"뿐이면 묶음의 첫 줄이나 앞말에서 과목 이름을 찾는다.
   if (PLAIN_NAME.test(title)) {
@@ -692,9 +683,67 @@ function pickTitle(scan: Scan, trail: Trail, f: UnitFacts, d: DateToken, kind: K
     const lone =
       first !== u && first.dates.length === 0 && first.cues.length === 0 && first.text.trim().length <= 20 &&
       !DETAIL_LABEL.test(first.text) && !/안녕|[?!\t|]|공지|안내|학기/.test(first.text);
-    const name = lone ? rowName(first) : from === u && u.dates.length === 1 ? rowName(u) : '';
-    if (name && !title.includes(name) && findCues(name).length === 0) title = `${name} ${title}`;
+    const course = lone ? rowName(first) : from === u && u.dates.length === 1 ? rowName(u) : '';
+    if (course && (lone || !noMain(u) || namesTask(course)) && !title.includes(course) && findCues(course).length === 0) {
+      title = `${course} ${title}`;
+      by = [...by, lone ? first : u];
+    }
   }
-  if (title) return { title: title.slice(0, 80), generic: noMain(from), from };
-  return { title: kind === 'exam' ? '시험' : '과제', generic: true, from };
+  // 제 날짜가 있는 다른 단위의 이름은 그 날짜의 이름이다. 빌렸으면 언제나 확인을 받는다.
+  const lenders = by.filter((x) => x !== u && (x.dated || x.dates.length > 0));
+  flag(lenders.length > 0, MSG.borrowed);
+  if (title) return { title: title.slice(0, 80), generic: noMain(from), from, lenders };
+  return { title: kind === 'exam' ? '시험' : '과제', generic: true, from, lenders };
+}
+
+/** 이 단위에 적힌 이름, 날짜 없는 제목 줄, 날짜가 있는 다른 단위의 차례로 이름을 찾는다. */
+function findName(scan: Scan, trail: Trail, f: UnitFacts, d: DateToken, kind: Kind, titleUnit: Unit): { from: Unit; found: Named } {
+  const { u } = f;
+  const { heading, last } = trail;
+  const mine = ownName(u, kind, d);
+  const titled = heading && heading.cues.some((c) => c.kind === kind && !c.generic) ? heading : null;
+
+  if (!noMain(titleUnit)) {
+    const text = phrase(titleUnit, kind, d);
+    if (titleUnit === u) {
+      if (/^(?:시험|과제)$/.test(text) && titled && !trail.ownBetween) return { from: u, found: name(phrase(titled, kind, d), titled) };
+      const listed = text === '과제' && scan.blocks.get(u.block)!.dates > 1 ? nameAfterKind(u) : '';
+      return { from: u, found: name(`${listed} ${text}`.trim(), u) };
+    }
+    // 다른 날짜의 이름이 "과제 1"처럼 하나를 가리키면 이 단위의 이름과 섞지 않는다.
+    if (mine && titleUnit.dates.length > 0 && !KIND_ONLY.test(text)) {
+      const exam = /(?:중간고사|기말고사|시험|퀴즈)$/.exec(text)?.[0];
+      return exam ? { from: titleUnit, found: name(`${mine} ${exam}`, u, titleUnit) } : { from: u, found: name(mine, u) };
+    }
+    // "과제 3 / 표지 포함 제출 4/26"처럼 제목 아래 날짜가 하나뿐이면 제목이 곧 이름이다.
+    const alone = scan.blocks.get(u.block)!.dates === 1 && !KIND_ONLY.test(text);
+    const named = kind === 'exam' || alone ? '' : mine;
+    const row = f.ownCues.length === 0 ? rowName(u) : named;
+    if (!row || text.includes(row)) return { from: titleUnit, found: name(text, titleUnit) };
+    // "자료구조 중간고사", "독후감 과제"와 "소논문 과제 초안"
+    const after = f.ownCues.length > 0 && !KIND_ONLY.test(text);
+    return { from: titleUnit, found: name((after ? `${text} ${row}` : `${row} ${text}`).trim(), u, titleUnit) };
+  }
+
+  if (mine) return { from: u, found: name(mine, u) };
+  if (titleUnit !== u) {
+    const above = ownName(titleUnit, kind, d);
+    if (above) return { from: titleUnit, found: name(above, titleUnit) };
+  }
+  const own = phrase(u, kind, d);
+  if (ORDINAL.test(own)) {
+    // "과제 3 / 1차 제출 … / 2차 제출 …"
+    const base = titled && titled.block === u.block ? titled : null;
+    if (base) return { from: u, found: name(`${phrase(base, kind, d)} ${own}`, base, u) };
+    if (!own.startsWith('최종')) return { from: u, found: name(own, u) };
+  }
+  const beside = scan.lines.get(u.line)!.find((x) => x !== u && x.cues.some((c) => c.kind === kind && !c.generic));
+  if (beside) return { from: beside, found: name(phrase(beside, kind, d), beside) };
+  if (last !== null && last.kind === kind && last.unit.block === u.block) {
+    return { from: last.unit, found: name((noMain(last.unit) && ownName(last.unit, kind, d)) || phrase(last.unit, kind, d), last.unit) };
+  }
+  const row = rowName(titleUnit);
+  // "온라인 제출 5/3"의 온라인은 이름이 아니다. 그럴 때는 종류 이름만 쓴다.
+  const text = row.length < 2 ? phrase(titleUnit, kind, d) : row;
+  return { from: titleUnit, found: name(kind === 'exam' || namesTask(text) ? text : '과제', titleUnit) };
 }

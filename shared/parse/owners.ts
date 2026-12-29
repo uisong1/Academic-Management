@@ -11,7 +11,9 @@ export const RE_SENTENCE = /(?<=[가-힣a-z)\]\u0001ㅋㅎ~])[.!?。]{1,5}\s{1,5
 const ITEM_WORD = '(?:고사|시험|퀴즈|과제|숙제|레포트|리포트|보고서|quiz|exam|midterm|assignment|homework)';
 /** 쉼표 없이 이어진 절. 바로 뒤에 다른 시험·과제가 나올 때만 끊는다: "연기되었으며 퀴즈는", "연장합니다 과제 3은" */
 const NEXT_ITEM = `(?<=[가-힣](?:며|만|데|음|됨|함|대|래|니다|어요|해요|돼요|에요|예요|세요))\\s(?=[^\\u0001,.]{0,14}${ITEM_WORD})`;
-export const RE_CHUNK = new RegExp(`[,;|\\t]|\\s\\/{1,2}\\s|\\s및\\s|그리고|(?<=[가-힣]고)\\s|·|${NEXT_ITEM}`, 'gi');
+/** "번역 초고 제출", "원고 마감"의 고는 잇는 어미가 아니다. */
+const AND = '(?<=[가-힣]고)(?<!(?:초|원|퇴|탈|광|창|참|최|사|경|권|신)고)\\s';
+export const RE_CHUNK = new RegExp(`[,;|\\t]|\\s\\/{1,2}\\s|\\s및\\s|그리고|${AND}|·|${NEXT_ITEM}`, 'gi');
 /** 절이나 문장이 끝나고 다른 일정이 시작될 수 있는 자리 */
 export const RE_BREAK = new RegExp(`${RE_SENTENCE.source}|${RE_CHUNK.source}`, 'gi');
 const RE_CLOSED = new RegExp(`${RE_BREAK.source}|[()\\n]`, 'gi');
