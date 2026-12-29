@@ -15,7 +15,17 @@ async function hash(uid: string) {
 }
 
 /** 캘린더 파일을 골라 이 브라우저 안에서 읽는다. */
-export function FileChoice({ onRead }: { onRead: (file: ReadFile) => void }) {
+export function FileChoice({
+  courses,
+  disabled,
+  onRead,
+}: {
+  /** 사용자의 과목 이름 */
+  courses: string[];
+  /** 견줄 일정을 아직 받지 못했다. */
+  disabled: boolean;
+  onRead: (file: ReadFile) => void;
+}) {
   const [error, setError] = useState('');
   const area = useRef<HTMLDivElement>(null);
   // 이유가 아래 고정 줄에 가리지 않게 한다.
@@ -35,7 +45,7 @@ export function FileChoice({ onRead }: { onRead: (file: ReadFile) => void }) {
     setError('');
     try {
       if (file.size > MAX_ICS_BYTES) return setError(ICS_TOO_BIG);
-      const parsed = parseIcs(decodeIcs(await file.arrayBuffer()));
+      const parsed = parseIcs(decodeIcs(await file.arrayBuffer()), courses);
       if (!parsed.ok) return setError(parsed.message);
       const events = await Promise.all(
         parsed.events.map(async (event) => ({ ...event, sourceKey: event.uid && (await hash(event.uid)) })),
@@ -50,6 +60,7 @@ export function FileChoice({ onRead }: { onRead: (file: ReadFile) => void }) {
     <div className="file-choice" ref={area}>
       <p id="ics-hint" className="hint">
         캘린더 파일이 있으면 그대로 가져올 수 있어요. 파일은 이 브라우저 안에서만 읽어요.
+        {disabled && ' 지금 일정을 불러오는 중이에요. 잠시 뒤에 고를 수 있어요.'}
       </p>
       <input
         id="ics-file"
@@ -57,6 +68,7 @@ export function FileChoice({ onRead }: { onRead: (file: ReadFile) => void }) {
         accept=".ics,text/calendar"
         className="visually-hidden"
         aria-describedby="ics-hint"
+        disabled={disabled}
         onChange={({ target }) => {
           const file = target.files?.[0];
           // 같은 파일을 다시 골라도 알 수 있게 비운다.
@@ -64,7 +76,7 @@ export function FileChoice({ onRead }: { onRead: (file: ReadFile) => void }) {
           if (file) void read(file);
         }}
       />
-      <label htmlFor="ics-file" className="button plain">
+      <label htmlFor="ics-file" className="button plain" aria-disabled={disabled || undefined}>
         캘린더 파일(.ics) 고르기
       </label>
       <ErrorText>{error}</ErrorText>

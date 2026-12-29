@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { decodeIcs, parseIcs } from '../shared/icsParse';
+import { ICS_MSG, decodeIcs, parseIcs } from '../shared/icsParse';
+import { toIcs } from '../shared/ics';
 import { MSG } from '../shared/parse/types';
+import type { Item } from '../shared/types';
 import { calendar, one, vevent } from './fixtures/calendars';
 
 const events = (text: string) => {
@@ -34,6 +36,14 @@ describe('날짜와 시각', () => {
     // 뉴욕은 겨울에 UTC-5, 여름에 UTC-4다.
     expect(when('DTSTART;TZID=America/New_York:20270115T090000')).toEqual(['2027-01-15', '23:00', []]);
     expect(when('DTSTART;TZID=America/New_York:20270715T090000')).toEqual(['2027-07-15', '22:00', []]);
+  });
+  it('서머타임이 바뀌는 때의 몇 시간 앞뒤도 맞다', () => {
+    // 뉴욕은 2027-03-14 02:00에 UTC-4가 되고 2027-11-07 02:00에 UTC-5로 돌아간다.
+    const newYork = (local: string) => when(`DTSTART;TZID=America/New_York:${local}00`).slice(0, 2);
+    expect(newYork('20270314T0130')).toEqual(['2027-03-14', '15:30']);
+    expect(newYork('20270314T0330')).toEqual(['2027-03-14', '16:30']);
+    expect(newYork('20271107T0030')).toEqual(['2027-11-07', '13:30']);
+    expect(newYork('20271107T0230')).toEqual(['2027-11-07', '16:30']);
   });
   it('모르는 시간대나 시간대 없는 시각은 적힌 대로 읽고 확인한다', () => {
     for (const start of ['DTSTART;TZID=Nowhere/City:20270420T130000', 'DTSTART:20270420T130000']) {
@@ -137,12 +147,81 @@ describe('빼거나 확인할 일정', () => {
     const file = calendar(vevent('SUMMARY:과제', 'DTSTART;VALUE=DATE:20270420'), vevent('SUMMARY:과제', 'DTSTART;VALUE=DATE:20270421'));
     expect(events(file).map(({ uid, checks }) => [uid, checks])).toEqual([['', []], ['', []]]);
   });
-  it('VTODO도 읽는다. 시작과 마감이 다르면 확인한다', () => {
+  it('VTODO는 마감(DUE)을 쓰고, 없으면 시작을 쓴다', () => {
     const todo = (...lines: string[]) => first(calendar(['BEGIN:VTODO', 'UID:t', 'SUMMARY:과제', ...lines, 'END:VTODO']));
-    expect(todo('DUE;VALUE=DATE:20270421')).toMatchObject({ date: '2027-04-21', checks: [] });
-    const both = todo('DTSTART;VALUE=DATE:20270401', 'DUE;VALUE=DATE:20270421');
-    expect(both.date).toBe('2027-04-01');
-    expect(both.checks).toHaveLength(1);
+    expect(todo('DTSTART;VALUE=DATE:20270401', 'DUE;VALUE=DATE:20270421')).toMatchObject({ date: '2027-04-21', checks: [] });
+    expect(todo('DTSTART;VALUE=DATE:20270401')).toMatchObject({ date: '2027-04-01', checks: [] });
+  });
+});
+
+describe('끝이 따로 있는 일정', () => {
+  const checks = (...lines: string[]) => first(calendar(vevent('UID:1', ...lines))).checks;
+  it('과제의 끝이 시작보다 뒤면 끝을 알리고 확인한다', () => {
+    const [check, ...rest] = checks('SUMMARY:과제', 'DTSTART:20270419T000000Z', 'DTEND:20270421T145900Z');
+    expect(check).toContain('끝나는 때가 4/21(수) 23:59로 따로 있어요.');
+    expect(rest).toEqual([]);
+    expect(checks('SUMMARY:과제', 'DTSTART:20270421T000000Z', 'DURATION:PT14H59M')).toEqual([check]);
+  });
+  it('시작과 끝이 같으면 확인하지 않는다', () => {
+    expect(checks('SUMMARY:과제', 'DTSTART:20270421T145900Z', 'DTEND:20270421T145900Z')).toEqual([]);
+  });
+  it('하루 종일은 이틀부터 확인한다. 적힌 끝 날짜는 다음 날이다', () => {
+    const days = (end: string) => checks('SUMMARY:과제', 'DTSTART;VALUE=DATE:20270420', `DTEND;VALUE=DATE:${end}`);
+    expect(days('20270421')).toEqual([]);
+    expect(days('20270423')).toEqual([expect.stringContaining('끝나는 때가 4/22(목)으로 따로 있어요.')]);
+  });
+  it('시험은 다른 날 끝날 때만 확인한다', () => {
+    expect(checks('SUMMARY:시험', 'DTSTART:20270421T010000Z', 'DTEND:20270421T020000Z')).toEqual([]);
+    expect(checks('SUMMARY:시험', 'DTSTART;VALUE=DATE:20270420', 'DTEND;VALUE=DATE:20270424')).toHaveLength(1);
+  });
+});
+
+describe('언제까지 이어지는지', () => {
+  const until = (...lines: string[]) => first(calendar(vevent('UID:1', 'SUMMARY:과제', ...lines))).until;
+  const from = 'DTSTART;VALUE=DATE:20270401';
+  it.each([
+    ['하루짜리', [from], '2027-04-01'],
+    ['여러 날', [from, 'DTEND;VALUE=DATE:20270411'], '2027-04-10'],
+    ['끝나는 날이 적힌 반복', [from, 'RRULE:FREQ=WEEKLY;UNTIL=20270429T150000Z'], '2027-04-30'],
+    ['횟수가 적힌 매주', [from, 'RRULE:FREQ=WEEKLY;COUNT=5;BYDAY=TH'], '2027-05-06'],
+    ['격일 3번', [from, 'RRULE:FREQ=DAILY;INTERVAL=2;COUNT=3'], '2027-04-07'],
+  ])('%s', (_name, lines, date) => {
+    expect(until(...lines)).toBe(date);
+  });
+  it('끝을 알 수 없는 반복은 이어진다고 본다', () => {
+    for (const rule of ['RRULE:FREQ=WEEKLY', 'RRULE:FREQ=MONTHLY;COUNT=2', 'RRULE:FREQ=DAILY;COUNT=2;BYDAY=MO', 'RDATE;VALUE=DATE:20270405']) {
+      expect(until(from, rule) > '2100').toBe(true);
+    }
+  });
+});
+
+describe('이 앱에서 내보낸 파일', () => {
+  const item = (over: Partial<Item> = {}): Item => ({
+    id: 'i1', courseId: 'c1', done: false, sourceKey: null, kind: 'assignment', title: '과제 2 [보충], 끝', courseName: '운영체제 실습',
+    dueDate: '2027-04-20', dueTime: '23:59', place: '', scope: '', submitMethod: '', ...over,
+  });
+  const back = (over: Partial<Item>, courses = ['운영체제', '운영체제 실습']) => {
+    const file = parseIcs(toIcs([item(over)], 0), courses);
+    if (!file.ok) throw new Error(file.message);
+    return file.events[0]!;
+  };
+  it.each<[string, Partial<Item>]>([
+    ['23:59 과제', {}],
+    ['00:10 과제', { dueTime: '00:10' }],
+    ['하루 종일 과제', { dueTime: null }],
+    ['시험', { kind: 'exam', title: '과제 발표', dueTime: '15:00', place: '101호' }],
+    ['밤 시험', { kind: 'exam', dueTime: '23:30' }],
+    ['하루 종일 시험', { kind: 'exam', dueTime: null }],
+  ])('%s를 다시 읽으면 그대로다', (_name, over) => {
+    const { kind, title, courseName, dueDate, dueTime, place } = item(over);
+    expect(back(over)).toMatchObject({ kind, title, course: courseName, date: dueDate, time: dueTime, place, checks: [] });
+  });
+  it('모르는 과목이면 과목을 비우고 글을 제목에 둔다', () => {
+    expect(back({ title: '과제 2' }, ['운영'])).toMatchObject({ course: '', title: '운영체제 실습 과제 2', kind: 'assignment' });
+  });
+  it('시간대가 없는 시각처럼 다른 확인은 그대로 한다', () => {
+    const text = calendar(vevent('UID:x@academic-management', 'SUMMARY:[과제] 가 나', 'DTSTART:20270420T100000', 'DTEND:20270420T103000'));
+    expect(first(text)).toMatchObject({ time: '10:30', checks: [ICS_MSG.floating] });
   });
 });
 

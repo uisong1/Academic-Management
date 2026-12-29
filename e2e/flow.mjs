@@ -236,6 +236,7 @@ async function fileSteps(page) {
   const record = (request) => sent.push(`${decodeURIComponent(request.url())} ${request.postData() ?? ''}`);
   page.context().on('request', record);
   const review = dialog(page, '읽은 일정 확인');
+  const left = dialog(page, '남은 줄 확인');
   const choose = async (text) => {
     await button(page, '공지 붙여넣기').click();
     await page
@@ -248,7 +249,8 @@ async function fileSteps(page) {
   await step('캘린더 파일의 새 일정 저장, 지난 것과 취소된 것은 뺌', async () => {
     await choose(calendar(fileEvents(day(6))));
     await review.getByText('파일에서 새 일정 2개를 읽었어요.').waitFor();
-    await review.getByText('지난 일정 1개는 뺐어요.').waitFor();
+    await review.getByText('지난 일정 1개는 뺐어요.').click();
+    await review.getByText('지난 과제').waitFor();
     await review.getByText('취소됐거나 날짜가 없어 뺀 일정 1개').waitFor();
     await button(review, '2개 저장').click();
     await closed(page);
@@ -299,9 +301,34 @@ async function fileSteps(page) {
     await closed(page);
   });
 
+  await step('확인하지 않은 줄과 바뀐 일정은 남고, 횟수 없이 저장됨', async () => {
+    const file = calendar([
+      ['event-assignment-1', '파일 과제 [알고리즘]', day(8)],
+      ['exam-7', '파일 기말고사 [알고리즘]', day(20)],
+      ['event-assignment-8', '긴 과제 [알고리즘]', day(14), `DTEND;TZID=Asia/Seoul:${stamp(day(15))}T235900`],
+    ]);
+    await choose(file);
+    await review.locator('.review', { hasText: '긴 과제' }).getByText('끝나는 때가').waitFor();
+    await button(review, '1개 저장').click();
+    await left.getByText('1개를 저장했어요.').waitFor();
+    same([await left.locator('.review').count(), await left.locator('.changed li').count()], [1, 1], '[남은 줄, 바뀐 줄]');
+    same(await used(), 3, '쓴 횟수');
+    await left.getByRole('checkbox', { name: '파일 과제 바꾸기' }).check();
+    await button(left, '긴 과제 이대로 맞아요').click();
+    await button(left, '2개 저장').click();
+    await closed(page);
+    await page.getByText('3개를 저장했어요.').waitFor();
+    same(await dates(), [['파일 과제', day(8)], ['파일 중간고사', day(12)], ['긴 과제', day(14)], ['파일 기말고사', day(20)]], '저장한 일정');
+    same(await used(), 3, '남은 줄을 저장한 뒤 횟수');
+    await choose(file);
+    await review.getByText('새로 바뀐 일정이 없어요.').waitFor();
+    await review.locator('.modal-foot').getByRole('button', { name: '닫기' }).click();
+    await closed(page);
+  });
+
   await step('파일 속 표식이 어떤 요청에도 없음', async () => {
     page.context().off('request', record);
-    same(sent.filter((each) => each.includes('/api/imports ')).length, 2, '가져오기 요청 수');
+    same(sent.filter((each) => each.includes('/api/imports ')).length, 3, '가져오기 요청 수');
     same(sent.filter((each) => each.includes(MARK)).length, 0, '표식이 든 요청 수');
   });
 }
@@ -330,6 +357,7 @@ async function flow() {
   const record = (request) => sent.push({ method: request.method(), url: request.url(), body: request.postData() ?? '' });
   page.context().on('request', record);
   const review = dialog(page, '읽은 일정 확인');
+  const left = dialog(page, '남은 줄 확인');
   const quiz = review.locator('.review', { hasText: '퀴즈 2' });
 
   await step('공지를 붙여 넣어 2건 찾기, 저장 전에는 그대로', async () => {
@@ -349,7 +377,7 @@ async function flow() {
   await step('확인 필요한 줄은 저장이 막힘', async () => {
     assert((await quiz.innerText()).includes('확인 필요'), '퀴즈 줄에 확인 필요가 없어요');
     await button(review, '1개 저장').waitFor();
-    await review.getByText('확인 안 한 1개는 저장되지 않고 사라져요.').waitFor();
+    await review.getByText('확인 안 한 1개는 저장한 뒤에 이어서 확인할 수 있어요.').waitFor();
     await button(review, '중간고사 빼기').count().then((n) => same(n, 0, '접힌 줄의 빼기 버튼'));
     await review.locator('.review', { hasText: '중간고사' }).locator('.what').click();
     await button(review, '중간고사 빼기').click();
@@ -527,20 +555,61 @@ async function flow() {
     await page.locator('.row.assignment', { hasText: '키보드 과제' }).waitFor();
   });
 
-  await step('확인 안 한 줄은 저장되지 않음', async () => {
+  await step('확인 안 한 줄은 저장되지 않고 남음', async () => {
     const before = (await itemsOf(page)).length;
     await button(page, '공지 붙여넣기').click();
-    await page.getByLabel('공지 글').fill(`기말고사: ${korean(day(30))} 15:00\n\n퀴즈 3: ${korean(day(32))} 3시`);
+    await page
+      .getByLabel('공지 글')
+      .fill(`기말고사: ${korean(day(30))} 15:00\n\n퀴즈 3: ${korean(day(32))} 3시\n\n퀴즈 4: ${korean(day(34))} 3시`);
     await page.getByLabel('과목', { exact: true }).fill('자료구조');
     await button(page, '일정 찾기').click();
-    await review.getByText('확인 안 한 1개는 저장되지 않고 사라져요.').waitFor();
+    await review.getByText('확인 안 한 2개는 저장한 뒤에 이어서 확인할 수 있어요.').waitFor();
     await button(review, '1개 저장').click();
-    await closed(page);
-    await page.getByText('확인하지 않은 1개는 저장하지 않았어요.').waitFor();
-    // 이 알림은 직접 닫을 때까지 남는다.
-    await page.locator('.notice').getByRole('button', { name: '닫기' }).click();
+    await left.getByText('1개를 저장했어요.').waitFor();
+    await left.getByText('남은 줄은 확인하면 무료 횟수 없이 넣을 수 있어요.').waitFor();
+    same(await left.locator('.review .title').allInnerTexts(), ['퀴즈 3', '퀴즈 4'], '남은 줄');
     const titles = (await itemsOf(page)).map(({ title }) => title);
     same([titles.length, titles.includes('기말고사'), titles.includes('퀴즈 3')], [before + 1, true, false], '[일정 수, 기말고사, 퀴즈 3]');
+    await button(left, '닫기').click();
+    await left.getByText('남은 2개는 아직 저장하지 않았어요.').waitFor();
+    await button(left, '계속 쓰기').click();
+  });
+
+  await step('남은 줄은 횟수 없이 저장되고, 응답이 끊기거나 실패해도 두 번 저장되지 않음', async () => {
+    const used = async () => (await call(page, 'GET', '/api/me')).body.imports.used;
+    const [before, count] = [await used(), (await itemsOf(page)).length];
+    await button(left, '퀴즈 3 이대로 맞아요').click();
+    await button(left, '퀴즈 4 이대로 맞아요').click();
+    // 서버는 저장했는데 응답만 끊긴다.
+    let posts = 0;
+    const cut = async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      posts++;
+      await route.fetch();
+      await route.abort();
+    };
+    await page.route('**/api/items', cut);
+    await button(left, '2개 저장').click();
+    await left.getByText('저장됐는지 확인하지 못했어요.').waitFor();
+    await page.unroute('**/api/items', cut);
+    same([posts, await left.locator('.review').count()], [1, 2], '[보낸 요청, 남은 줄]');
+    // 다시 누르면 첫 줄은 저장된 것을 알아보고, 둘째 줄은 서버가 거절한다.
+    const refuse = (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      return route.fulfill({ status: 409, json: { error: { code: 'limit_reached', message: '지금은 저장할 수 없어요.' } } });
+    };
+    await page.route('**/api/items', refuse);
+    await button(left, '저장 다시 확인하기').click();
+    await left.getByText('지금은 저장할 수 없어요.').waitFor();
+    await page.unroute('**/api/items', refuse);
+    same(await left.locator('.review .title').allInnerTexts(), ['퀴즈 4'], '실패한 뒤 남은 줄');
+    await left.getByText('2개를 저장했어요.').waitFor();
+    await button(left, '1개 저장').click();
+    await closed(page);
+    await page.getByText('3개를 저장했어요.').waitFor();
+    const titles = (await itemsOf(page)).map(({ title }) => title).filter((title) => /퀴즈 [34]/.test(title));
+    same([titles, (await itemsOf(page)).length], [['퀴즈 3', '퀴즈 4'], count + 2], '[저장한 줄, 일정 수]');
+    same(await used(), before, '쓴 횟수');
   });
 
   const other = await open();
@@ -586,7 +655,7 @@ async function flow() {
     await button(page, '닫기').click();
     await button(page, '버리고 닫기').click();
     await closed(page);
-    same((await itemsOf(page)).length, 8, '한도 뒤 일정 수');
+    same((await itemsOf(page)).length, 10, '한도 뒤 일정 수');
   });
 
   await step('로그아웃과 틀린 비밀번호', async () => {

@@ -8,7 +8,8 @@ import { ReloginDialog } from './AuthScreen';
 import { changedFields } from './draft';
 import { ItemForm } from './ItemForm';
 import { MonthCalendar } from './MonthCalendar';
-import { EMPTY_PASTE, PasteImport } from './PasteImport';
+import { EMPTY_PASTE, afterImport, withoutSaved } from './pasteDraft';
+import { PasteImport } from './PasteImport';
 import { Settings, type Authed } from './Settings';
 import { createSync } from './sync';
 import { Button } from './ui';
@@ -237,7 +238,7 @@ export function Home({
     if (filter !== 'all' && saved.some(({ kind }) => kind !== filter)) setFilter('all');
   };
 
-  async function saveImport(id: string, inputs: ImportItem[], updates: ImportUpdate[], leftOver: number) {
+  async function saveImport(id: string, inputs: ImportItem[], updates: ImportUpdate[]) {
     let listed = true;
     let count = 0;
     const updated = new Set(updates.map(({ itemId }) => itemId));
@@ -270,20 +271,65 @@ export function Home({
       }),
     );
     reveal([...inputs, ...changedItems]);
-    setNotice({
-      text: [
-        `${count}개를 저장했어요.`,
-        leftOver > 0 && `확인하지 않은 ${leftOver}개는 저장하지 않았어요.`,
-        !listed && '목록을 새로 받지 못했으니 화면을 새로고침해 주세요.',
-      ]
-        .filter(Boolean)
-        .join(' '),
-      stays: leftOver > 0 || !listed,
-    });
+    const unlisted = '목록을 새로 받지 못했으니 화면을 새로고침해 주세요.';
+    const rest = afterImport(paste, count);
+    if (rest) {
+      // 저장한 수는 창에서 알린다.
+      setPaste(rest);
+      setNotice(listed ? null : { text: unlisted, stays: true });
+      return;
+    }
+    setNotice({ text: [`${count}개를 저장했어요.`, !listed && unlisted].filter(Boolean).join(' '), stays: !listed });
     closePaste();
   }
 
-  async function create(input: ItemInput): Promise<Item> {
+  /** 가져온 뒤 남은 것을 직접 추가할 때처럼 하나씩 저장한다. 저장한 줄은 바로 창에서 뺀다. */
+  async function saveLeft(saves: { id: string; item: ImportItem }[], updates: ImportUpdate[]) {
+    const known = new Set((items ?? []).map(({ id }) => id));
+    const message = '저장됐는지 확인하지 못했어요. 다시 눌러도 두 번 저장되지 않아요.';
+    const queue = [
+      ...updates.map(({ itemId, ...patch }) => ({
+        id: itemId,
+        send: async () => {
+          try {
+            return (await api<{ item: Item }>('PATCH', `/api/items/${itemId}`, patch)).item;
+          } catch (error) {
+            if (!(error instanceof ApiFailure && error.status === 404)) throw error;
+            const title = paste.changed.find(({ item }) => item.id === itemId)?.item.title;
+            throw new ApiFailure(404, error.code, `“${title}” 일정은 이미 지워졌어요. “바꾸기”를 풀고 다시 저장해 주세요.`);
+          }
+        },
+      })),
+      ...saves.map(({ id, item }) => ({ id, send: () => create(item, known) })),
+    ];
+    let rest = paste;
+    await change(() =>
+      // 다시 로그인하면 남은 것부터 이어서 저장한다.
+      authed(async () => {
+        await checkAccount();
+        for (let next = queue[0]; next; next = queue[0]) {
+          try {
+            const saved = await confirmed(message, next.send);
+            known.add(saved.id);
+            put(saved);
+            reveal([saved]);
+          } catch (error) {
+            if (!isSignedOut(error)) setPaste((current) => ({ ...current, unsure: isUnsure(error) }));
+            throw error;
+          }
+          queue.shift();
+          rest = withoutSaved(rest, next.id);
+          setPaste(rest);
+        }
+      }),
+    );
+    if (rest.rows.some(({ removed }) => !removed)) return;
+    setNotice({ text: `${rest.saved}개를 저장했어요.` });
+    closePaste();
+  }
+
+  /** others: 지금 알고 있는 일정 번호. 여기 없는 똑같은 일정이 생겼으면 앞서 보낸 요청이 저장된 것이다. */
+  async function create(input: ImportItem, others = new Set((items ?? []).map(({ id }) => id))): Promise<Item> {
     const known = unsure.current;
     if (known) {
       const { items: list } = await api<{ items: Item[] }>('GET', '/api/items');
@@ -294,7 +340,7 @@ export function Home({
     try {
       return (await api<{ item: Item }>('POST', '/api/items', input)).item;
     } catch (error) {
-      if (isUnsure(error)) unsure.current = known ?? new Set((items ?? []).map(({ id }) => id));
+      if (isUnsure(error)) unsure.current = known ?? new Set(others);
       throw error;
     }
   }
@@ -511,9 +557,10 @@ export function Home({
           update={setPaste}
           courses={courses ?? []}
           today={now.date}
-          items={items ?? []}
+          items={items}
           left={me && Math.max(0, me.imports.limit - me.imports.used)}
           onSave={saveImport}
+          onSaveLeft={saveLeft}
           onManual={() => setDialog({ name: 'item', fromPaste: true })}
           onClose={closePaste}
         />

@@ -1,3 +1,4 @@
+import { ICS_MSG, isEndCheck } from '../../shared/icsParse';
 import { MSG, type Candidate } from '../../shared/parse/types';
 import type { ImportItem, ItemInput, Kind } from '../../shared/types';
 import { validateItem } from '../../shared/validate';
@@ -77,8 +78,15 @@ const NEEDS = new Map<string, readonly ('kind' | 'dueDate' | 'dueTime')[]>([
     (message) => [message, ['dueTime']] as const,
   ),
   ...[MSG.bothKinds, MSG.noKind].map((message) => [message, ['kind']] as const),
-  ...[MSG.leftover, MSG.conflict].map((message) => [message, ['dueDate', 'dueTime']] as const),
+  ...[MSG.leftover, MSG.conflict, ICS_MSG.floating, ICS_MSG.zone].map(
+    (message) => [message, ['dueDate', 'dueTime']] as const,
+  ),
 ]);
+
+function needsOf(message: string) {
+  if (isEndCheck(message)) return ['dueDate', 'dueTime'] as const;
+  return NEEDS.get(message) ?? (['dueDate'] as const);
+}
 
 const isGoodDate = (date: string) =>
   validateItem({ kind: 'exam', title: '-', courseName: '-', dueDate: date }).ok;
@@ -90,7 +98,8 @@ export function openChecks({ input, read, checks }: ImportRow): string[] {
     dueDate: input.dueDate !== read.dueDate && isGoodDate(input.dueDate),
     dueTime: input.dueTime !== read.dueTime,
   };
-  return checks.filter((message) => !(NEEDS.get(message) ?? (['dueDate'] as const)).every((name) => fixed[name]));
+  // 잘린 글은 어느 칸인지 알 수 없어 "이대로 맞아요"로만 풀린다.
+  return checks.filter((message) => message === ICS_MSG.cut || !needsOf(message).every((name) => fixed[name]));
 }
 
 /** 확인만으로는 저장할 수 없는 문제 */
@@ -118,12 +127,15 @@ export function countRows(rows: ImportRow[]): Record<RowState, number> {
 const readyRows = (rows: ImportRow[]) => rows.filter((each) => rowState(each) === 'ready');
 
 /** 저장할 수 있는 줄만 서버로 보낼 모양으로 바꾼다. */
-export const toInputs = (rows: ImportRow[], course: string): ImportItem[] =>
-  readyRows(rows).map(({ input, read, sourceKey }) => {
+export const toSaves = (rows: ImportRow[], course: string): { id: string; item: ImportItem }[] =>
+  readyRows(rows).map(({ id, input, read, sourceKey }) => {
     const checked = validateItem({ ...onlyShown(input, read), courseName: input.courseName.trim() || course });
     if (!checked.ok) throw new Error(checked.message);
-    return sourceKey ? { ...checked.item, sourceKey } : checked.item;
+    return { id, item: sourceKey ? { ...checked.item, sourceKey } : checked.item };
   });
+
+export const toInputs = (rows: ImportRow[], course: string): ImportItem[] =>
+  toSaves(rows, course).map(({ item }) => item);
 
 /** 지금 저장할 수 없는 까닭과 고칠 곳. updates는 바꾸기로 고른 일정 수다. */
 export function saveError(

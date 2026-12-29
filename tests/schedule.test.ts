@@ -319,6 +319,19 @@ describe('캘린더 파일에서 가져오기', () => {
     expect(await count('courses')).toBe(2);
   });
 
+  it('하나씩 추가해도 sourceKey를 남기고, 같은 것이 있으면 새로 만들지 않고 횟수도 쓰지 않는다', async () => {
+    const add = async (body: unknown) => {
+      const res = await call('POST', '/api/items', body);
+      return [res.status, ((await res.json()) as { item: Listed & { sourceKey: string } }).item] as const;
+    };
+    const [status, item] = await add(input({ sourceKey: key('a') }));
+    expect([status, item.sourceKey]).toEqual([201, key('a')]);
+    expect((await add(input({ sourceKey: key('a'), courseName: '안 생길 과목' })))[1]).toEqual(item);
+    expect([await count('items'), await count('courses'), await count('imports')]).toEqual([1, 1, 0]);
+    expect(await saved(await run([input({ sourceKey: key('a') })]))).toBe(0);
+    await expectError(await call('POST', '/api/items', input({ sourceKey: 'UID 원문' })), 400, 'bad_request');
+  });
+
   it('새 일정과 바뀐 일정을 한 번에 저장하고 횟수는 1이다. 날짜와 시각만 바뀐다', async () => {
     const { id } = await addItem(api, cookie, { title: '과제 1' });
     await call('PATCH', `/api/items/${id}`, { done: true });

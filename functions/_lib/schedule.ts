@@ -1,6 +1,6 @@
 import { toIcs } from '../../shared/ics';
 import { FREE_IMPORTS, type Me } from '../../shared/types';
-import { validateCourseName, validateImportItem, validateImportUpdate, validateItem, validatePatch } from '../../shared/validate';
+import { validateCourseName, validateImportItem, validateImportUpdate, validatePatch } from '../../shared/validate';
 import { requireUser } from './auth';
 import * as db from './db/schedule';
 import type { Env } from './env';
@@ -36,7 +36,7 @@ export async function listItems(request: Request, env: Env, clock: () => number)
 
 export async function createItem(request: Request, env: Env, clock: () => number): Promise<Response> {
   const user = await requireUser(request, env, clock());
-  const { item: input } = parsed(validateItem(await readJson(request)));
+  const { item: input } = parsed(validateImportItem(await readJson(request)));
   const item = await db.insertItem(env.DB, user.id, input, clock());
   if (!item) throw limitReached();
   return json({ item }, 201);

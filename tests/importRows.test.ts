@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { ICS_MSG, parseIcs } from '../shared/icsParse';
 import { MSG, type Candidate } from '../shared/parse/types';
 import {
   MAX_IMPORT_ITEMS, blankRow, countRows, editRow, openChecks, problemOf, rowState, saveError, toInputs, toRow, type ImportRow,
 } from '../src/app/importRows';
+import { calendar, vevent } from './fixtures/calendars';
 
 const candidate = (extra: Partial<Candidate> = {}): Candidate => ({
   kind: 'exam',
@@ -57,6 +59,24 @@ describe('줄의 상태', () => {
     const left = editRow(row({ checks: [MSG.leftover] }), { dueDate: '2027-04-21' });
     expect(rowState(left)).toBe('check');
     expect(rowState(editRow(left, { dueTime: '16:00' }))).toBe('ready');
+  });
+
+  it('시간대와 따로 적힌 끝은 날짜와 시각을 모두 고쳐야 풀린다', () => {
+    const file = parseIcs(calendar(vevent('SUMMARY:과제', 'DTSTART:20270420T000000Z', 'DTEND:20270421T000000Z')));
+    const end = file.ok ? file.events[0]!.checks : [];
+    expect(end).toHaveLength(1);
+    for (const check of [ICS_MSG.floating, ICS_MSG.zone, ...end]) {
+      const flagged = row({ checks: [check] });
+      expect(rowState(editRow(flagged, { dueDate: '2027-04-21' }))).toBe('check');
+      expect(rowState(editRow(flagged, { dueTime: '16:00' }))).toBe('check');
+      expect(rowState(editRow(flagged, { dueDate: '2027-04-21', dueTime: '16:00' }))).toBe('ready');
+    }
+  });
+
+  it('잘린 글은 무엇을 고쳐도 확인해야 풀린다', () => {
+    const edited = editRow(row({ checks: [ICS_MSG.cut] }), { kind: 'assignment', dueDate: '2027-04-21', dueTime: '16:00', title: '중간' });
+    expect(rowState(edited)).toBe('check');
+    expect(rowState(confirm(edited))).toBe('ready');
   });
 
   it('날짜가 비면 확인했어도 저장할 수 없다', () => {

@@ -1,5 +1,5 @@
 // 모든 함수는 세션에서 얻은 userId를 받고, 모든 문장에 user_id 조건을 건다.
-import type { Course, ImportItem, ImportUpdate, Item, ItemInput } from '../../../shared/types';
+import type { Course, ImportItem, ImportUpdate, Item } from '../../../shared/types';
 import type { ItemPatch } from '../../../shared/validate';
 
 export const MAX_ITEMS = 1000;
@@ -55,15 +55,16 @@ const addItemStatement = (
   db: D1Database,
   userId: string,
   id: string,
-  item: ItemInput,
+  item: ImportItem,
   now: number,
   where: string,
   ...values: unknown[]
 ) =>
   db
     .prepare(
-      `INSERT INTO items (id, user_id, course_id, kind, title, due_date, due_time, place, scope, submit_method, created_at)
-       SELECT ?, user_id, id, ?, ?, ?, ?, ?, ?, ?, ? FROM courses WHERE user_id = ? AND name = ? AND ${where}`,
+      `INSERT INTO items
+         (id, user_id, course_id, kind, title, due_date, due_time, place, scope, submit_method, source_key, created_at)
+       SELECT ?, user_id, id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM courses WHERE user_id = ? AND name = ? AND ${where}`,
     )
     .bind(
       id,
@@ -74,20 +75,25 @@ const addItemStatement = (
       item.place,
       item.scope,
       item.submitMethod,
+      item.sourceKey ?? null,
       now,
       userId,
       item.courseName,
       ...values,
     );
 
-/** 일정이나 과목 한도를 넘으면 아무것도 만들지 않고 null. */
-export async function insertItem(db: D1Database, userId: string, item: ItemInput, now: number): Promise<Item | null> {
+/**
+ * 일정이나 과목 한도를 넘으면 아무것도 만들지 않고 null.
+ * 같은 sourceKey의 일정이 이미 있으면 새로 만들지 않고 그것을 준다.
+ */
+export async function insertItem(db: D1Database, userId: string, item: ImportItem, now: number): Promise<Item | null> {
   const id = crypto.randomUUID();
-  const room = `(${ITEM_COUNT}) < ${MAX_ITEMS}`;
+  const key = item.sourceKey ?? null;
+  const room = `(${ITEM_COUNT}) < ${MAX_ITEMS} AND NOT EXISTS (SELECT 1 FROM items WHERE user_id = ? AND source_key = ?)`;
   const [, , selected] = await db.batch<ItemRow>([
-    addCourseStatement(db, userId, item.courseName, now, room, userId),
-    addItemStatement(db, userId, id, item, now, room, userId),
-    itemStatement(db, userId, id),
+    addCourseStatement(db, userId, item.courseName, now, room, userId, userId, key),
+    addItemStatement(db, userId, id, item, now, room, userId, userId, key),
+    db.prepare(`${SELECT_ITEMS} AND (i.id = ? OR i.source_key = ?)`).bind(userId, id, key),
   ]);
   const row = selected!.results[0];
   return row ? toItem(row) : null;

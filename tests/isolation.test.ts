@@ -126,6 +126,14 @@ describe('남의 일정을 캘린더 파일로 바꾸기', () => {
       expect((await get<{ items: unknown[] }>(api, cookie, '/api/items')).items).toHaveLength(1);
     }
   });
+
+  it('하나씩 추가할 때도 남의 sourceKey와 섞이지 않는다', async () => {
+    const add = async (cookie: string, title: string) => {
+      const res = await api.call('POST', '/api/items', { cookie, body: input({ title, sourceKey: 'a'.repeat(64) }) });
+      return ((await res.json()) as { item: { title: string } }).item.title;
+    };
+    expect([await add(a, 'A의 과제'), await add(b, 'B의 과제')]).toEqual(['A의 과제', 'B의 과제']);
+  });
 });
 
 it('로그인 없이는 모든 주소가 401이고 아무것도 바뀌지 않는다', async () => {

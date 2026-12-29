@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import type { CalendarEvent } from '../shared/icsParse';
+import { parseIcs, type CalendarEvent } from '../shared/icsParse';
+import { MSG } from '../shared/parse/types';
 import type { Item } from '../shared/types';
-import { sortEvents, toChanges, toFileRow } from '../src/app/icsRows';
+import { freshRoom, sortEvents, toChanges, toFileRow } from '../src/app/icsRows';
 import { rowState, saveError, toInputs } from '../src/app/importRows';
+import { calendar, vevent } from './fixtures/calendars';
 
 const key = (c: string) => c.repeat(64);
-const event = (over: Partial<CalendarEvent & { sourceKey: string }> = {}) => ({
+const event = ({ date = '2027-04-20', ...over }: Partial<CalendarEvent & { sourceKey: string }> = {}) => ({
   uid: 'u', sourceKey: key('a'), title: '과제 1', course: '자료구조', kind: 'assignment' as const,
-  date: '2027-04-20', time: '23:59', place: '', checks: [], ...over,
+  date, until: date, time: '23:59', place: '', checks: [], ...over,
 });
 const item = (over: Partial<Item> = {}): Item => ({
   id: 'i1', courseId: 'c1', sourceKey: key('a'), done: false, kind: 'assignment', title: '과제 1', courseName: '자료구조',
@@ -30,7 +32,7 @@ describe('파일의 일정 나누기', () => {
     );
     expect(sorted.fresh.map(({ sourceKey }) => sourceKey)).toEqual([key('c')]);
     expect(sorted.changed).toEqual([{ item: items[1], dueDate: '2027-04-20', dueTime: null, checks: [] }]);
-    expect([sorted.same, sorted.past]).toEqual([1, 1]);
+    expect([sorted.same, sorted.past.map(({ date }) => date)]).toEqual([1, ['2027-03-31']]);
   });
   it('완료한 과제, 사용자가 날짜를 고친 일정도 바뀐 것이고 자동으로 고르지 않는다', () => {
     const edited = item({ done: true, dueDate: '2027-04-25' });
@@ -41,7 +43,30 @@ describe('파일의 일정 나누기', () => {
     const run = (from: string, to: string) => sortEvents([event({ date: to })], [item({ dueDate: from })], TODAY);
     expect(run('2027-03-01', '2027-04-02').changed).toHaveLength(1);
     expect(run('2027-04-02', '2027-03-01').changed).toHaveLength(1);
-    expect(run('2027-03-01', '2027-03-02')).toMatchObject({ changed: [], past: 1 });
+    expect(run('2027-03-01', '2027-03-02')).toMatchObject({ changed: [], past: [{ date: '2027-03-02' }] });
+  });
+  it.each([
+    ['마감이 남은 할 일', ['BEGIN:VTODO', 'UID:1', 'SUMMARY:과제', 'DTSTART;VALUE=DATE:20270301', 'DUE;VALUE=DATE:20270405', 'END:VTODO'], 'ready'],
+    ['아직 안 끝난 긴 일정', vevent('UID:1', 'SUMMARY:과제', 'DTSTART;VALUE=DATE:20270301', 'DTEND;VALUE=DATE:20270402'), 'check'],
+    ['아직 안 끝난 시험 기간', vevent('UID:1', 'SUMMARY:시험', 'DTSTART;VALUE=DATE:20270330', 'DTEND;VALUE=DATE:20270403'), 'check'],
+    ['횟수가 남은 매주 반복', vevent('UID:1', 'SUMMARY:과제', 'DTSTART;VALUE=DATE:20270304', 'RRULE:FREQ=WEEKLY;COUNT=10'), 'check'],
+  ])('%s은 지난 것으로 빼지 않는다', (_name, block, state) => {
+    const file = parseIcs(calendar(block));
+    if (!file.ok) throw new Error(file.message);
+    const sorted = sortEvents(file.events.map((each) => ({ ...each, sourceKey: key('a') })), [], TODAY);
+    expect(sorted.past).toEqual([]);
+    expect(sorted.fresh.map((each) => rowState(toFileRow('1', each)))).toEqual([state]);
+  });
+  it('이어지는 지난 일정은 지난 날짜라고 알린다. 이미 있던 것이면 바뀐 것으로 보인다', () => {
+    const running = event({ date: '2027-03-01', until: '2027-04-10' });
+    expect(sortEvents([running], [], TODAY).fresh[0]!.checks).toEqual([MSG.past]);
+    expect(sortEvents([running], [item({ dueDate: '2027-02-20' })], TODAY)).toMatchObject({ past: [], changed: [{ checks: [MSG.past] }] });
+  });
+  it('끝난 반복은 뺀다', () => {
+    expect(sortEvents([event({ date: '2027-03-01', until: '2027-03-31' })], [], TODAY)).toMatchObject({ fresh: [], past: [{}] });
+  });
+  it('바뀐 일정의 자리를 남기고, 새 일정은 하나라도 보인다', () => {
+    expect([0, 1, 49, 50, 80].map(freshRoom)).toEqual([50, 49, 1, 1, 1]);
   });
   it('UID가 없는 일정은 언제나 새것이다', () => {
     expect(sortEvents([event({ uid: '', sourceKey: '' })], [item({ sourceKey: null })], TODAY).fresh).toHaveLength(1);

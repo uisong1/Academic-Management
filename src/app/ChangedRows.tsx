@@ -28,21 +28,22 @@ export function ChangedRows({
                 {item.courseName}
                 {item.done && ' · 완료함'}
               </span>
-              <span className="before">
+              <span className="before" id={`${item.id}-before`}>
                 <span className="visually-hidden">지금 </span>
                 {when(item.dueDate, item.dueTime, today)}
               </span>
-              <strong>
+              <strong id={`${item.id}-after`}>
                 <span aria-hidden="true">→ </span>
                 <span className="visually-hidden">파일 </span>
                 {when(dueDate, dueTime, today)}
               </strong>
-              {checks.length > 0 && <span>{checks.join(' ')}</span>}
+              {checks.length > 0 && <span id={`${item.id}-checks`}>{checks.join(' ')}</span>}
             </div>
             <label className="check">
               <input
                 type="checkbox"
                 aria-label={`${item.title} 바꾸기`}
+                aria-describedby={`${item.id}-before ${item.id}-after${checks.length > 0 ? ` ${item.id}-checks` : ''}`}
                 checked={picked}
                 onChange={(event) => onPick(item.id, event.target.checked)}
               />
