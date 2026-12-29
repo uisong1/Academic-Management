@@ -24,6 +24,8 @@
 
 1. https://sandbox.polar.sh/start 에서 가입하고 조직(Organization)을 하나 만듭니다.
 2. 조직 설정(Settings)에서 접근 토큰(Access Token)을 만듭니다. 이름에 붙여넣을 문구: `academic-management-sandbox`
+   - 권한(Scopes)은 이것만 켭니다: `products:read`, `products:write`, `webhooks:read`, `webhooks:write`, `checkouts:read`, `checkouts:write`, `orders:read`, `refunds:read`, `refunds:write`
+   - 상품과 웹훅은 만들지 않아도 됩니다. 첫 시험 결제 때 앱이 만듭니다.
 3. 토큰은 대화나 저장소에 붙여넣지 마세요. https://dash.cloudflare.com 에서 Workers & Pages → `academic-management` → Settings → Variables and Secrets로 가서 비밀(Secret)로 넣습니다.
    - 이름에 붙여넣을 문구: `POLAR_SANDBOX_TOKEN`
 4. 프로젝트 대화에 붙여넣을 문구: `Polar 시험 토큰을 Cloudflare에 넣었어.`
@@ -50,6 +52,10 @@
 
 - **통신판매업 신고**: https://www.gov.kr 에서 "통신판매업신고"를 검색합니다. 전년도 거래 50회 미만이거나 간이과세자면 면제될 수 있습니다. 구청에 면제 대상인지 물어보세요.
 - **Polar 실제 계정**: https://polar.sh 에서 가입하고 신원 확인과 정산 계좌 등록을 합니다. 계좌와 신분증은 Polar 화면에만 넣으세요.
+- **실제 결제로 바꾸는 순서**: 지금 코드는 시험 환경 주소만 부르고 시험 계정만 살 수 있어서, 토큰을 바꿔 넣어도 실제 돈은 받지 않습니다.
+  1. 위 신고와 확인, 1번(운영자 이름과 문의 이메일), Polar의 신원 확인을 끝냅니다.
+  2. 프로젝트 대화에 붙여넣을 문구: `실제 결제를 준비해 줘. 신고와 Polar 신원 확인은 끝났어.`
+  3. 그 뒤 Claude가 실제 환경용 코드, 약관 6조와 처리방침을 고치고, 실제 토큰을 넣을 자리를 알려 드립니다. 시험용 토큰 자리에 실제 토큰을 넣지 마세요.
 - 부모님의 건강보험 피부양자라면 소득이 생길 때 자격이 바뀌는지 국민건강보험공단 1577-1000에 확인하세요.
 
 ## 5. push하면 자동으로 배포되게 하기 (1분, 급하지 않음)

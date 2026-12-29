@@ -115,12 +115,15 @@ function DeleteAccount({
   email,
   authed,
   locked,
+  refundable,
   onDeleted,
 }: {
   email: string;
   authed: Authed;
   /** 다른 요청을 처리하는 동안에는 탈퇴할 수 없다. */
   locked: boolean;
+  /** 아직 환불할 수 있는 결제가 있는지 */
+  refundable: boolean;
   onDeleted: () => void;
 }) {
   const { mode, area, open, close } = useInline<'delete'>();
@@ -151,6 +154,7 @@ function DeleteAccount({
   return (
     <form onSubmit={submit} noValidate>
       <p>계정과 모든 일정, 과목을 지워요. 되돌릴 수 없어요.</p>
+      {refundable && <p>탈퇴하면 학기권도 없어지고 여기서 환불할 수 없어요. 환불하려면 먼저 위의 학기권에서 해 주세요.</p>}
       <PasswordField
         label="비밀번호 확인"
         autoComplete="current-password"
@@ -218,6 +222,7 @@ export function Settings({
     onClose: () => void;
   }) {
   const canBuy = !!me?.billing.available;
+  const purchase = me?.billing.purchase;
   const file = useAction();
   const logout = useAction();
   // 결제하고 돌아왔으면 학기권부터 보인다.
@@ -308,6 +313,7 @@ export function Settings({
             email={email}
             authed={authed}
             locked={feedBusy}
+            refundable={!!purchase && (purchase.status === 'refunding' || (purchase.status === 'paid' && Date.now() < purchase.refundUntil))}
             onDeleted={() => onSignedOut('탈퇴했어요. 저장한 일정도 모두 지웠어요.')}
           />
         </section>
