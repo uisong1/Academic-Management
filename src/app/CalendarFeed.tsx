@@ -16,6 +16,7 @@ export interface FeedActions {
 /** 설정의 "캘린더 구독". 주소는 만든 직후에만 보이고, 닫으면 다시 볼 수 없다. */
 export function CalendarFeed({
   pass,
+  canBuy,
   feed,
   onCreate,
   onRemove,
@@ -25,6 +26,8 @@ export function CalendarFeed({
   onBusy: (busy: boolean) => void;
   /** 아직 모르면 undefined */
   pass: Me['pass'] | undefined;
+  /** 학기권을 살 수 있는지 */
+  canBuy: boolean;
   feed: Me['feed'] | undefined;
 }) {
   const { mode, area, open, close } = useInline<'rotate' | 'off'>();
@@ -116,7 +119,7 @@ export function CalendarFeed({
 
   if (pass === undefined) return <p className="hint">불러오는 중이에요.</p>;
   if (!pass) {
-    const soon = <p>학기권 기능이에요. 준비 중이에요.</p>;
+    const soon = <p>학기권 기능이에요. {canBuy ? '설정의 “학기권”에서 볼 수 있어요.' : '준비 중이에요.'}</p>;
     if (!feed && !status) return soon;
     // 학기권이 끝나도 남아 있는 주소는 여기서 끌 수 있다.
     return (

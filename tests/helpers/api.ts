@@ -18,6 +18,8 @@ export interface CallOptions {
   origin?: string | null;
   now?: number | (() => number);
   ip?: string;
+  /** 더 보낼 헤더 */
+  headers?: Record<string, string>;
 }
 
 export async function createTestApi() {
@@ -35,7 +37,7 @@ export async function createTestApi() {
 
   function call(method: string, path: string, options: CallOptions = {}) {
     const { body, cookie, origin = ORIGIN, now, ip = '203.0.113.1' } = options;
-    const headers = new Headers({ 'CF-Connecting-IP': ip });
+    const headers = new Headers({ ...options.headers, 'CF-Connecting-IP': ip });
     if (origin !== null) headers.set('Origin', origin);
     if (cookie) headers.set('Cookie', cookie);
     if (body !== undefined) headers.set('Content-Type', 'application/json');

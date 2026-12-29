@@ -15,16 +15,22 @@ type Screen =
   | { name: 'recovery'; code: string }
   | { name: 'home'; email: string; notice?: string };
 
-/** legalReady: 처리방침과 약관 화면이 있는지 */
-export default function App({ legalReady }: { legalReady: boolean }) {
+interface Site {
+  /** 처리방침과 약관 화면이 있는지 */
+  legalReady: boolean;
+  /** 아직 없으면 빈 글자 */
+  contactEmail: string;
+}
+
+export default function App(site: Site) {
   return (
     <ErrorBoundary>
-      <Screens legalReady={legalReady} />
+      <Screens {...site} />
     </ErrorBoundary>
   );
 }
 
-function Screens({ legalReady }: { legalReady: boolean }) {
+function Screens({ legalReady, contactEmail }: Site) {
   const [screen, setScreen] = useState<Screen>({ name: 'loading' });
 
   const start = useCallback(async () => {
@@ -67,6 +73,7 @@ function Screens({ legalReady }: { legalReady: boolean }) {
         <Home
           key={screen.email}
           email={screen.email}
+          contactEmail={contactEmail}
           initialNotice={screen.notice}
           onSignedOut={(notice) => setScreen({ name: 'auth', notice })}
           onAccountChanged={(email) =>

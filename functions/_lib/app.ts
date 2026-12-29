@@ -1,4 +1,5 @@
 import { deleteAccount, login, logout, reset, signup } from './auth';
+import * as billing from './billing/routes';
 import type { Env } from './env';
 import * as feed from './feed';
 import { ApiError, json } from './http';
@@ -8,8 +9,9 @@ import * as schedule from './schedule';
 /** 시각은 epoch ms. 본문을 기다린 뒤의 시각이 필요해서 값 대신 시계를 넘긴다. */
 type Handler = (request: Request, env: Env, clock: () => number, id: string) => Promise<Response>;
 
-/** 쿠키 대신 비밀 값으로 확인하는 예약 실행. 브라우저가 아니라서 Origin이 없다. */
+/** 쿠키 대신 비밀 값이나 서명으로 확인하는 주소. 브라우저가 아니라서 Origin이 없다. */
 const CRON_ROUTE = 'POST /api/internal/reminders';
+const WEBHOOK_ROUTE = 'POST /api/webhooks/polar';
 
 const routes = new Map<string, Handler>([
   ['POST /api/auth/signup', signup],
@@ -37,7 +39,11 @@ const routes = new Map<string, Handler>([
   ['PUT /api/reminders', reminders.putReminders],
   ['POST /api/reminders/subscription', reminders.subscribe],
   ['DELETE /api/reminders/subscription', reminders.unsubscribe],
+  ['POST /api/billing/checkout', billing.checkout],
+  ['POST /api/billing/check', billing.check],
+  ['POST /api/billing/refund', billing.refund],
   [CRON_ROUTE, reminders.runReminders],
+  [WEBHOOK_ROUTE, billing.webhook],
 ]);
 
 export async function handleApi(
@@ -49,7 +55,8 @@ export async function handleApi(
   try {
     const url = new URL(request.url);
     // 다른 사이트가 쿠키를 실어 보내는 요청을 막는다.
-    const checksOrigin = !['GET', 'HEAD'].includes(request.method) && `${request.method} ${url.pathname}` !== CRON_ROUTE;
+    const checksOrigin =
+      !['GET', 'HEAD'].includes(request.method) && ![CRON_ROUTE, WEBHOOK_ROUTE].includes(`${request.method} ${url.pathname}`);
     if (checksOrigin && request.headers.get('Origin') !== url.origin) {
       throw new ApiError(403, 'bad_origin', '허용되지 않은 요청이에요.');
     }

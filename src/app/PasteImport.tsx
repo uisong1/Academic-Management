@@ -23,6 +23,7 @@ export function PasteImport({
   today,
   items,
   left,
+  canBuy,
   onSave,
   onSaveLeft,
   onManual,
@@ -36,6 +37,8 @@ export function PasteImport({
   items: Item[] | null;
   /** 남은 무료 가져오기. 아직 모르거나 학기권이라 한도가 없으면 null */
   left: number | null;
+  /** 학기권을 살 수 있는지 */
+  canBuy: boolean;
   /** 실패하면 던진다. 글과 줄은 그대로 남는다. */
   onSave: (importId: string, items: ImportItem[], updates: ImportUpdate[]) => Promise<void>;
   /** 가져온 뒤 남은 것을 하나씩 저장한다. 실패하면 던지고, 저장하지 못한 줄만 남는다. */
@@ -188,7 +191,7 @@ export function PasteImport({
       <Modal title="공지 붙여넣기" focus="[name=notice]" onClose={onClose} keepOpen={keepOpen}>
         <form ref={form} onSubmit={find} noValidate className="modal-body">
           {limited ? (
-            <LimitReached onManual={onManual} />
+            <LimitReached canBuy={canBuy} onManual={onManual} />
           ) : (
             <PasteStart draft={draft} courses={courses} items={items} set={set} onFile={showFile} />
           )}
@@ -224,7 +227,7 @@ export function PasteImport({
         {(rows.length > 0 || changed.length > 0 || nothing || footer.asking) && (
           <PasteFooter {...footer} error={limited && !nothing ? null : error}>
             {limited && !nothing ? (
-              <LimitReached onManual={onManual} />
+              <LimitReached canBuy={canBuy} onManual={onManual} />
             ) : (
               <ReviewActions
                 draft={draft}

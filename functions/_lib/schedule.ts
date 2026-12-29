@@ -2,6 +2,7 @@ import { toIcs } from '../../shared/ics';
 import { FREE_IMPORTS, type Me } from '../../shared/types';
 import { validateCourseName, validateImportItem, validateImportUpdate, validatePatch } from '../../shared/validate';
 import { renewSession, requireUser } from './auth';
+import { billingOf } from './billing/routes';
 import { findFeed } from './db/feeds';
 import { activePass } from './db/passes';
 import * as db from './db/schedule';
@@ -33,6 +34,7 @@ export async function me(request: Request, env: Env, clock: () => number): Promi
     imports: imports(await db.countImports(env.DB, user.id), !!pass),
     pass,
     feed: await findFeed(env.DB, user.id),
+    billing: await billingOf(env, user, clock()),
   };
   await renewSession(env, user.session, clock());
   return json(body);

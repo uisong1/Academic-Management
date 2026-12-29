@@ -5,6 +5,8 @@ import { validateCourseName } from '../../shared/validate';
 import { api } from './api';
 import { deriveAuthKey } from './authKey';
 import { CalendarFeed, type FeedActions } from './CalendarFeed';
+import { PASS_TITLE, Pass, type PassActions } from './Pass';
+import type { Paying } from './payment';
 import { forgetDevice } from './push';
 import { Reminders } from './Reminders';
 import { Button, ErrorText, Field, Modal, PasswordField, useAction, useInline } from './ui';
@@ -186,15 +188,24 @@ export function Settings({
   onRename,
   onDelete,
   me,
+  paying,
+  contactEmail,
+  onBuy,
+  onCheck,
+  onRefund,
   onCreate,
   onRemove,
   onSignedOut,
   onClose,
 }: CourseActions &
-  FeedActions & {
+  FeedActions &
+  PassActions & {
     email: string;
     /** 아직 받지 못했으면 null */
     me: Me | null;
+    /** 결제하고 돌아와서 확인하는 중인지 */
+    paying: Paying;
+    contactEmail: string;
     /** 아직 받지 못했으면 null */
     courses: Course[] | null;
     loadFailed: boolean;
@@ -206,8 +217,11 @@ export function Settings({
     onSignedOut: (notice?: string) => void;
     onClose: () => void;
   }) {
+  const canBuy = !!me?.billing.available;
   const file = useAction();
   const logout = useAction();
+  // 결제하고 돌아왔으면 학기권부터 보인다.
+  const [focus] = useState(paying ? `#${PASS_TITLE}` : 'h2');
   const [feedBusy, setFeedBusy] = useState(false);
 
   // 휴대폰이 캘린더로 바로 열 수 있게 주소를 그대로 연다. 그 전에 로그인부터 확인한다.
@@ -221,7 +235,7 @@ export function Settings({
     });
 
   return (
-    <Modal title="설정" locked={feedBusy} onClose={onClose}>
+    <Modal title="설정" focus={focus} locked={feedBusy} onClose={onClose}>
       <div className="modal-body settings">
         <section>
           <h3>과목</h3>
@@ -241,8 +255,23 @@ export function Settings({
           )}
         </section>
         <section>
+          <h3 id={PASS_TITLE} tabIndex={-1}>
+            학기권
+          </h3>
+          <Pass
+            pass={me?.pass}
+            billing={me?.billing}
+            paying={paying}
+            contactEmail={contactEmail}
+            onBuy={onBuy}
+            onCheck={onCheck}
+            onRefund={onRefund}
+          />
+        </section>
+        <section>
           <h3>알림</h3>
-          <Reminders authed={authed} checkAccount={checkAccount} />
+          {/* 학기권을 켜거나 끄면 고를 수 있는 때가 바뀌므로 새로 읽는다. */}
+          <Reminders key={me?.pass ? 'pass' : 'free'} canBuy={canBuy} authed={authed} checkAccount={checkAccount} />
         </section>
         <section>
           <h3>캘린더 파일</h3>
@@ -255,7 +284,7 @@ export function Settings({
         </section>
         <section>
           <h3>캘린더 구독</h3>
-          <CalendarFeed pass={me?.pass} feed={me?.feed} onCreate={onCreate} onRemove={onRemove} onBusy={setFeedBusy} />
+          <CalendarFeed pass={me?.pass} canBuy={canBuy} feed={me?.feed} onCreate={onCreate} onRemove={onRemove} onBusy={setFeedBusy} />
         </section>
         <section>
           <h3>계정</h3>

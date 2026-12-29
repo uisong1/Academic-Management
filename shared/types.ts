@@ -37,6 +37,10 @@ export interface Course {
 export const FREE_IMPORTS = 5;
 /** 학기권 기간 */
 export const PASS_DAYS = 180;
+/** 학기권 가격(원, 세금 포함) */
+export const PASS_PRICE = 4900;
+/** 결제한 때부터 스스로 전액 환불할 수 있는 날수 */
+export const REFUND_DAYS = 7;
 
 export interface Me {
   user: { email: string };
@@ -45,6 +49,12 @@ export interface Me {
   pass: { endsAt: number } | null;
   /** 켜 둔 캘린더 구독 주소. 주소 자체는 만들 때만 알려 준다. */
   feed: { createdAt: number } | null;
+  billing: {
+    /** 지금 이 계정이 학기권을 살 수 있는지 */
+    available: boolean;
+    /** 끝낸 결제 하나. refunding은 환불을 요청했지만 결과를 아직 모르는 것 */
+    purchase: { id: string; paidAt: number; refundUntil: number; status: 'paid' | 'refunding' | 'refunded' } | null;
+  };
 }
 
 /** 마감 전 알림의 상태. 푸시 주소 자체는 알려 주지 않는다. */

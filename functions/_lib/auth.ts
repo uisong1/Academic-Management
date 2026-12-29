@@ -123,7 +123,7 @@ async function findUser(
   request: Request,
   env: Env,
   now: number,
-): Promise<{ id: string; email: string; session: string }> {
+): Promise<{ id: string; email: string; isTest: boolean; session: string }> {
   const token = sessionToken(request);
   const session = token && (await sha256Hex(token));
   const user = session ? await db.findSessionUser(env.DB, session, now) : null;

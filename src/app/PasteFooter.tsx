@@ -3,12 +3,12 @@ import { FREE_IMPORTS } from '../../shared/types';
 import { liveCount, type PasteDraft } from './pasteDraft';
 import { Button, ErrorText } from './ui';
 
-export function LimitReached({ onManual }: { onManual: () => void }) {
+export function LimitReached({ canBuy, onManual }: { canBuy: boolean; onManual: () => void }) {
   return (
     <div className="limit">
       <p>
         <strong>무료 가져오기 {FREE_IMPORTS}번을 모두 썼어요.</strong> 직접 입력은 계속 무료로 할 수 있어요. 더 가져올 수 있는
-        학기권은 준비 중이에요.
+        학기권은 {canBuy ? '설정에서 볼 수 있어요.' : '준비 중이에요.'}
       </p>
       <Button look="primary" onClick={onManual}>
         직접 입력하기

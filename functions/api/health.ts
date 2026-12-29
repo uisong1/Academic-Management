@@ -9,7 +9,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
     await env.DB.prepare(
       `SELECT (SELECT 1 FROM imports LIMIT 1), (SELECT 1 FROM passes LIMIT 1), (SELECT 1 FROM calendar_feeds LIMIT 1),
          (SELECT 1 FROM push_subscriptions LIMIT 1), (SELECT 1 FROM reminder_settings LIMIT 1),
-         (SELECT 1 FROM reminder_log LIMIT 1), (SELECT 1 FROM write_counts LIMIT 1), (SELECT agreed_at FROM users LIMIT 1)`,
+         (SELECT 1 FROM reminder_log LIMIT 1), (SELECT 1 FROM write_counts LIMIT 1), (SELECT agreed_at FROM users LIMIT 1),
+         (SELECT 1 FROM purchases LIMIT 1), (SELECT 1 FROM billing_setup LIMIT 1)`,
     ).first();
     db = true;
   } catch (error) {

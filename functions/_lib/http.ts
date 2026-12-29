@@ -25,7 +25,7 @@ export function noContent(headers?: HeadersInit): Response {
 }
 
 /** Content-Length가 없거나 틀려도 한도를 넘는 순간 그만 읽는다. */
-async function readLimited(request: Request, maxBytes: number): Promise<string> {
+export async function readText(request: Request, maxBytes: number): Promise<string> {
   const tooLarge = () => new ApiError(413, 'too_large', '보낸 내용이 너무 커요.');
   if (Number(request.headers.get('Content-Length')) > maxBytes) throw tooLarge();
   const reader = request.body?.getReader();
@@ -46,7 +46,7 @@ async function readLimited(request: Request, maxBytes: number): Promise<string> 
 }
 
 export async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
-  const text = await readLimited(request, maxBytes);
+  const text = await readText(request, maxBytes);
   let body: unknown;
   try {
     body = JSON.parse(text);

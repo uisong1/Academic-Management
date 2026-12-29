@@ -12,6 +12,7 @@ import { MonthCalendar } from './MonthCalendar';
 import { EMPTY_PASTE, afterImport, withoutSaved } from './pasteDraft';
 import { PasteImport } from './PasteImport';
 import { FEED_UNSURE } from './CalendarFeed';
+import { leaving, paidReturn, waitForPass, type Paying } from './payment';
 import { dropStaleDevice } from './push';
 import { Settings, type Authed } from './Settings';
 import { createSync } from './sync';
@@ -113,11 +114,13 @@ function Choice<T extends string>({
 
 export function Home({
   email,
+  contactEmail,
   initialNotice,
   onSignedOut,
   onAccountChanged,
 }: {
   email: string;
+  contactEmail: string;
   initialNotice?: string;
   onSignedOut: (notice?: string) => void;
   onAccountChanged: (email: string) => void;
@@ -128,7 +131,8 @@ export function Home({
   const [items, setItems] = useState<Item[] | null>(null);
   const [courses, setCourses] = useState<Course[] | null>(null);
   const [loadError, setLoadError] = useState('');
-  const [dialog, setDialog] = useState<Dialog>(null);
+  const [paying, setPaying] = useState<Paying>(() => (paidReturn() ? 'checking' : null));
+  const [dialog, setDialog] = useState<Dialog>(paying ? { name: 'settings' } : null);
   const [paste, setPaste] = useState(EMPTY_PASTE);
   const [filter, setFilter] = useState<'all' | Kind>('all');
   const [view, setView] = useState<'list' | 'month'>('list');
@@ -185,6 +189,39 @@ export function Home({
       refreshAfter: (error) => !isSignedOut(error),
     }),
   );
+
+  /** 학기권 상태만 새로 받는다. viaPolar면 서버가 Polar에 물어본다. */
+  const readPass = useCallback(
+    (viaPolar: boolean) =>
+      authed(async () => {
+        const mine = await api<Me>('GET', '/api/me');
+        if (!isSameAccount(mine)) throw new ApiFailure(409, 'other_account', '다른 탭에서 로그인한 계정이 바뀌었어요.');
+        const { pass, billing } =
+          viaPolar && !mine.pass && mine.billing.available
+            ? await api<Pick<Me, 'pass' | 'billing'>>('POST', '/api/billing/check')
+            : mine;
+        setMe((current) => current && { ...current, pass, billing });
+        return { pass, billing };
+      }),
+    [authed, isSameAccount],
+  );
+
+  // 결제하고 돌아왔다. 주소의 표시는 지우고, 이용권이 켜졌는지는 서버에만 묻는다.
+  useEffect(() => {
+    if (paying !== 'checking') return;
+    history.replaceState(null, '', location.pathname);
+    let stopped = false;
+    void waitForPass(readPass, () => stopped).then((result) => {
+      if (stopped) return;
+      setPaying(result === 'late' ? 'late' : null);
+      if (result !== 'on') return;
+      setNotice({ text: '학기권이 켜졌어요.' });
+      void refresh();
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [paying, readPass, refresh]);
 
   // 적던 일정이 있으면 창을 닫은 뒤에 계정을 바꾼다.
   const drafting = dialog?.name === 'item' || dialog?.name === 'paste';
@@ -454,6 +491,26 @@ export function Home({
       setMe((current) => current && { ...current, feed: null });
     });
 
+  async function buyPass() {
+    const { url } = await change(() =>
+      authed(async () => {
+        await checkAccount();
+        return api<{ url: string }>('POST', '/api/billing/checkout');
+      }),
+    );
+    location.assign(url);
+    await leaving();
+  }
+
+  const refundPass = (id: string) =>
+    change(() =>
+      authed(async () => {
+        await checkAccount();
+        const next = await api<Pick<Me, 'pass' | 'billing'>>('POST', '/api/billing/refund', { id });
+        setMe((current) => current && { ...current, ...next });
+      }),
+    );
+
   async function toggle(item: Item) {
     const done = !item.done;
     const saving = toggling.current.has(item.id);
@@ -599,6 +656,7 @@ export function Home({
           today={now.date}
           items={items}
           left={!me || me.imports.limit === null ? null : Math.max(0, me.imports.limit - me.imports.used)}
+          canBuy={!!me?.billing.available}
           onSave={saveImport}
           onSaveLeft={saveLeft}
           onManual={() => setDialog({ name: 'item', fromPaste: true })}
@@ -609,6 +667,18 @@ export function Home({
         <Settings
           email={me?.user.email ?? email}
           me={me}
+          paying={paying}
+          contactEmail={contactEmail}
+          onBuy={buyPass}
+          onCheck={async () => {
+            const { pass } = await readPass(true);
+            if (pass) {
+              setPaying(null);
+              void refresh();
+            }
+            return !!pass;
+          }}
+          onRefund={refundPass}
           onCreate={createFeed}
           onRemove={removeFeed}
           courses={courses}

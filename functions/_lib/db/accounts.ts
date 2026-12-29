@@ -106,13 +106,14 @@ export async function insertSession(db: D1Database, session: NewSession, keep: n
   return inserted!.meta.changes > 0;
 }
 
-export function findSessionUser(db: D1Database, tokenHash: string, now: number) {
-  return db
+export async function findSessionUser(db: D1Database, tokenHash: string, now: number) {
+  const user = await db
     .prepare(
-      'SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?',
+      'SELECT u.id, u.email, u.is_test FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?',
     )
     .bind(tokenHash, now)
-    .first<{ id: string; email: string }>();
+    .first<{ id: string; email: string; is_test: number }>();
+  return user && { id: user.id, email: user.email, isTest: user.is_test === 1 };
 }
 
 /**
@@ -143,6 +144,7 @@ export async function deleteSession(db: D1Database, tokenHash: string): Promise<
 
 /**
  * 사용자를 지운다. 세션, 일정, 과목, 가져오기 기록, 알림 설정과 구독은 외래 키가 함께 지운다.
+ * 결제 기록(purchases)은 계정과의 연결만 끊고 남긴다.
  * 그 이메일의 시도 횟수(attemptKeys)는 외래 키가 없으므로, 사용자가 없어졌을 때만 함께 지운다.
  * 확인하는 사이에 비밀번호가 바뀌었다면 아무것도 지우지 않고 false.
  */

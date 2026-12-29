@@ -3,7 +3,7 @@ import { getPlatformProxy } from 'wrangler';
 import { onRequestGet } from '../functions/api/health';
 import { createTestApi } from './helpers/api';
 
-const TABLES = ['imports', 'passes', 'calendar_feeds', 'push_subscriptions', 'reminder_settings', 'reminder_log', 'write_counts'];
+const TABLES = ['imports', 'passes', 'calendar_feeds', 'push_subscriptions', 'reminder_settings', 'reminder_log', 'write_counts', 'purchases', 'billing_setup'];
 
 const call = (first: () => Promise<unknown>, SIGNUP_OPEN?: string, seen: string[] = []) =>
   onRequestGet({ env: { DB: { prepare: (sql: string) => (seen.push(sql), { first }) }, SIGNUP_OPEN } } as never) as Promise<Response>;

@@ -10,7 +10,16 @@ import { Button, ErrorText, useAction } from './ui';
 const CALENDAR_HINT = '“캘린더 파일”에서 .ics 파일을 받아 휴대폰 캘린더에 넣으면, 캘린더 앱의 알림을 쓸 수 있어요.';
 
 /** 설정의 "알림". 권한은 켜기 버튼을 누를 때만 묻는다. */
-export function Reminders({ authed, checkAccount }: { authed: Authed; checkAccount: () => Promise<void> }) {
+export function Reminders({
+  canBuy,
+  authed,
+  checkAccount,
+}: {
+  /** 학기권을 살 수 있는지 */
+  canBuy: boolean;
+  authed: Authed;
+  checkAccount: () => Promise<void>;
+}) {
   const [state, setState] = useState<State | 'loading' | 'soon' | 'failed'>('loading');
   const [on, setOn] = useState(false);
   const [support, setSupport] = useState(pushSupport);
@@ -186,7 +195,7 @@ export function Reminders({ authed, checkAccount }: { authed: Authed; checkAccou
           시각이 없는 일정은 그날 오전 9시를 마감으로 보고 알려요.
           {current.multiple
             ? ' 이때 3시간 전 알림은 없어요.'
-            : ' 7일, 3일, 3시간 전 알림은 학기권 기능이에요. 준비 중이에요.'}
+            : ` 7일, 3일, 3시간 전 알림은 학기권 기능이에요. ${canBuy ? '설정의 “학기권”에서 볼 수 있어요.' : '준비 중이에요.'}`}
         </p>
       </fieldset>
     );

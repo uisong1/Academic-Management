@@ -147,7 +147,7 @@ describe('로그인과 세션', () => {
     const { cookie, authKey } = await api.signup(EMAIL);
     const first = await me(cookie);
     expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ user: { email: EMAIL }, imports: { used: 0, limit: 5 }, pass: null, feed: null });
+    expect(await first.json()).toEqual({ user: { email: EMAIL }, imports: { used: 0, limit: 5 }, pass: null, feed: null, billing: { available: false, purchase: null } });
 
     const out = await api.call('POST', '/api/auth/logout', { cookie });
     expect(out.status).toBe(204);
@@ -270,7 +270,7 @@ describe('로그인과 세션', () => {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB '_cf_*' AND name NOT GLOB 'sqlite_*'")
       .all<{ name: string }>();
     const names = (tables as { name: string }[]).map((t) => t.name);
-    expect(names.sort()).toEqual(['auth_attempts', 'calendar_feeds', 'courses', 'daily_counts', 'imports', 'items', 'passes', 'push_subscriptions', 'reminder_log', 'reminder_settings', 'sessions', 'signup_invites', 'user_milestones', 'users', 'write_counts']);
+    expect(names.sort()).toEqual(['auth_attempts', 'billing_setup', 'calendar_feeds', 'courses', 'daily_counts', 'imports', 'items', 'passes', 'purchases', 'push_subscriptions', 'reminder_log', 'reminder_settings', 'sessions', 'signup_invites', 'user_milestones', 'users', 'write_counts']);
     const rows = await Promise.all(names.map((name) => api.db.prepare(`SELECT * FROM ${name}`).all()));
     const dump = JSON.stringify(rows);
 
