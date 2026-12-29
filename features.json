@@ -176,8 +176,8 @@
         "잘못된 파일은 이유를 알려 주고 기존 일정은 그대로다",
         "실제 숭실대 LMS에서 되는지 확인하기 전에는 화면과 글에 된다고 쓰지 않는다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, d84b9fc, docs/verification/2026-12-29-recheck.md",
+      "passes": true
     },
     {
       "id": "ICS-02",
@@ -461,7 +461,7 @@
         "npm test, npm run typecheck, npm run build의 통과 출력이 있다",
         "배포된 커밋과 시험한 커밋이 같다"
       ],
-      "evidence": "2026-12-29, 738df3f, docs/verification/2026-12-29-landing.md",
+      "evidence": "2026-12-29, d84b9fc, docs/verification/2026-12-29-recheck.md",
       "passes": true
     },
     {
