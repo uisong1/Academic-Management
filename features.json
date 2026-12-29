@@ -461,7 +461,7 @@
         "npm test, npm run typecheck, npm run build의 통과 출력이 있다",
         "배포된 커밋과 시험한 커밋이 같다"
       ],
-      "evidence": "2026-12-29, d84b9fc, docs/verification/2026-12-29-recheck.md",
+      "evidence": "2026-12-29, 7ca9555, docs/verification/2026-12-29-feed.md",
       "passes": true
     },
     {
