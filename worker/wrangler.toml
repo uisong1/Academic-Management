@@ -11,3 +11,7 @@ crons = ["* * * * *"]
 
 [vars]
 REMINDER_URL = "https://academic-management.pages.dev/api/internal/reminders"
+
+# 매분 실행의 결과(개수)와 실패를 Cloudflare 화면에서 볼 수 있게 한다.
+[observability]
+enabled = true
