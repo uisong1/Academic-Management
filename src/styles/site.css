@@ -1,0 +1,97 @@
+/* 소개 화면과 글. 앱 화면은 src/app/app.css를 쓴다. */
+.site { --exam: #a3341f; --rule: #ddd9cc; --rule-strong: #8b9189; }
+.site :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.site-head, .site-foot, .site main { max-width: 68rem; margin-inline: auto; padding-inline: clamp(1.25rem, 4vw, 2.5rem); }
+.site-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 4.25rem; }
+.site-name { color: var(--ink); font-weight: 800; text-decoration: none; white-space: nowrap; }
+.site-head nav { display: flex; gap: clamp(0.9rem, 3vw, 1.75rem); }
+.site-head nav a { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); text-decoration: none; }
+.site-head nav a:hover, .site-name:hover { text-decoration: underline; text-underline-offset: 0.3em; }
+.site-foot { margin-top: 6rem; padding-block: 2rem 3rem; font-size: 0.9375rem; }
+.site-foot p { max-width: 44rem; margin: 0 0 0.5rem; }
+
+.site main { padding-block: clamp(1.5rem, 5vw, 3.5rem) 0; }
+.site h1 { max-width: 20ch; margin: 0 0 1.25rem; font-size: clamp(2.1rem, 6vw, 3.75rem); font-weight: 800; line-height: 1.18; letter-spacing: -0.035em; text-wrap: balance; }
+.site h2 { margin: 0 0 0.75rem; font-size: clamp(1.5rem, 3.2vw, 2.1rem); line-height: 1.3; letter-spacing: -0.02em; text-wrap: balance; }
+.landing > section > p, .lead { max-width: 38rem; margin: 0 0 1.5rem; font-size: 1.0625rem; }
+.landing > section + section { margin-top: clamp(4.5rem, 10vw, 8rem); }
+.cta { display: inline-flex; align-items: center; min-height: 52px; padding: 0.5rem 1.25rem; border-radius: 6px; background: var(--ink); color: #fff; font-weight: 700; text-decoration: none; }
+.cta:hover { background: var(--accent); }
+
+/* 붙여넣기 체험: 왼쪽은 받은 글, 오른쪽은 정리된 결과 */
+.demo { display: grid; margin-top: 2.25rem; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--rule-strong); scroll-margin-top: 1rem; }
+.demo-in, .demo-out { min-width: 0; padding-block: 1.25rem; }
+.demo-out { border-top: 1px solid var(--rule); }
+.demo label, .demo h2 { display: block; margin: 0 0 0.75rem; font-size: 1rem; font-weight: 700; letter-spacing: 0; line-height: 1.5; }
+.demo textarea { display: block; width: 100%; min-height: 17rem; max-height: 34rem; field-sizing: content; padding: 1rem; border: 1px solid var(--rule-strong); border-radius: 6px; background: #fff; color: var(--ink); font: inherit; line-height: 1.7; resize: vertical; }
+.demo-in p { margin: 0.75rem 0 0; font-size: 0.9375rem; }
+#demo-result { min-height: 19rem; }
+.found-list, .found-skipped ul { margin: 0; padding: 0; list-style: none; }
+.found { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 0 1rem; padding-block: 0.9rem; border-top: 1px solid var(--rule); }
+.found:first-child { padding-top: 0; border-top: 0; }
+.found p { margin: 0; overflow-wrap: anywhere; }
+.found-when { font-variant-numeric: tabular-nums; }
+.found-when strong { display: block; color: var(--ink); font-size: 1.125rem; line-height: 1.45; }
+.found-kind { color: var(--accent); font-weight: 700; }
+.exam .found-kind { color: var(--exam); }
+.found .found-title { color: var(--ink); font-size: 1.125rem; font-weight: 700; }
+.found .found-check { margin-top: 0.4rem; color: var(--exam); font-size: 0.9375rem; }
+.found-none { margin: 0; }
+.found-skipped { margin-top: 0.75rem; padding-top: 0.9rem; border-top: 1px solid var(--rule); font-size: 0.9375rem; }
+.found-skipped p { margin: 0 0 0.35rem; }
+.found-skipped li { overflow-wrap: anywhere; }
+.status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 2rem; padding-top: 1.25rem; }
+.status p { max-width: 40rem; margin: 0; }
+.status strong { color: var(--ink); }
+.status a:not(.cta) { display: inline-flex; align-items: center; min-height: 44px; }
+@media (min-width: 52rem) {
+  .demo { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .demo-in { padding-right: 2rem; }
+  .demo-out { padding-left: 2rem; border-top: 0; border-left: 1px solid var(--rule); }
+}
+
+/* 실제 화면 */
+.site figure { margin: 0; }
+.site img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 8px; }
+.site figcaption { margin-top: 0.6rem; color: var(--muted); font-size: 0.9375rem; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 23rem)); gap: 2.5rem clamp(1.5rem, 6vw, 5rem); justify-content: center; margin-top: 3rem; }
+
+.facts { margin: 0; }
+.facts > div { display: grid; gap: 0 2rem; padding-block: 1rem; border-top: 1px solid var(--rule); }
+.facts dt { font-weight: 700; }
+.facts dd { max-width: 42rem; margin: 0; color: var(--muted); }
+@media (min-width: 40rem) { .facts > div { grid-template-columns: 9rem minmax(0, 1fr); } }
+
+.table-scroll { overflow-x: auto; }
+.site table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.site th, .site td { padding: 0.75rem 1rem 0.75rem 0; border-top: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.site thead th { border-top: 0; border-bottom: 1px solid var(--rule-strong); }
+.site tbody tr:first-child > * { border-top: 0; }
+.site tbody th { font-weight: 600; }
+
+.post-list { margin: 0; padding: 0; list-style: none; }
+.post-list li { padding-block: 1.1rem; border-top: 1px solid var(--rule); }
+.post-list a { display: inline-block; padding-block: 0.3rem; color: var(--ink); font-size: 1.1875rem; font-weight: 700; text-decoration: none; }
+.post-list a:hover { text-decoration: underline; text-underline-offset: 0.25em; }
+.post-list p { max-width: 44rem; margin: 0; }
+
+/* 글 */
+.site main.post { max-width: 46rem; }
+.post h1 { max-width: none; font-size: clamp(1.9rem, 5vw, 2.75rem); }
+.post h2 { margin: 3rem 0 0.75rem; font-size: 1.5rem; }
+.post h3 { margin: 2rem 0 0.5rem; font-size: 1.1875rem; }
+.post article { font-size: 1.0625rem; line-height: 1.8; overflow-wrap: anywhere; }
+.post article p, .post article li { color: var(--ink); }
+.post article .byline, .byline { margin: 0 0 2rem; color: var(--muted); font-size: 0.9375rem; }
+.post-list .byline { margin: 0; }
+.post article table { display: block; overflow-x: auto; margin-block: 1.5rem; font-size: 1rem; line-height: 1.6; }
+.post article td, .post article th { min-width: 3.5rem; }
+.post article tr > :first-child { min-width: 6.5rem; }
+.post article img { margin-block: 1.5rem; }
+.post article img[src*='phone'] { max-width: 23rem; margin-inline: auto; }
+.post pre { overflow-x: auto; padding: 1rem; border: 1px solid var(--rule); border-radius: 6px; background: #fff !important; color: var(--ink) !important; font-size: 0.9375rem; line-height: 1.7; white-space: pre-wrap; }
+.post aside { margin-top: 4rem; padding-block: 1.75rem; border-block: 1px solid var(--rule-strong); }
+.post aside h2, .post nav h2 { margin-top: 0; }
+.post nav { margin-top: 3rem; }
+.post nav ul { padding-left: 1.2rem; }
+.post nav li { padding-block: 0.35rem; }

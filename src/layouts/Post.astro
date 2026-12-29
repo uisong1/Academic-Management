@@ -1,0 +1,55 @@
+---
+import type { CollectionEntry } from 'astro:content';
+import { getCollection } from 'astro:content';
+import { SITE_NAME, longDate } from '../site';
+import Site from './Site.astro';
+
+interface Props { post: CollectionEntry<'posts'> }
+const { post } = Astro.props;
+const { title, description, published, updated, sources } = post.data;
+const others = (await getCollection('posts', ({ id }) => id !== post.id)).sort((a, b) => a.id.localeCompare(b.id));
+const url = new URL(Astro.url.pathname, Astro.site);
+const publisher = { '@type': 'Organization', name: SITE_NAME, url: new URL('/', Astro.site) };
+const crumb = (position: number, name: string, item: URL) => ({ '@type': 'ListItem', position, name, item });
+const jsonLd = [
+  {
+    '@context': 'https://schema.org', '@type': 'BlogPosting', headline: title, description, inLanguage: 'ko',
+    datePublished: published, dateModified: updated ?? published, mainEntityOfPage: url,
+    image: new URL('/og.png', Astro.site), author: publisher, publisher,
+  },
+  {
+    '@context': 'https://schema.org', '@type': 'BreadcrumbList',
+    itemListElement: [crumb(1, SITE_NAME, new URL('/', Astro.site)), crumb(2, '글', new URL('/posts/', Astro.site)), crumb(3, title, url)],
+  },
+];
+---
+<Site title={`${title} | ${SITE_NAME}`} description={description} article jsonLd={jsonLd}>
+  <main class="post">
+    <article>
+      <h1>{title}</h1>
+      <p class="byline">
+        <time datetime={published}>{longDate(published)}</time> 씀
+        {updated && <>, <time datetime={updated}>{longDate(updated)}</time> 고침</>}
+        {' · '}{SITE_NAME}을 만드는 쪽에서 쓴 글이에요
+      </p>
+      <slot />
+      <section aria-labelledby="sources">
+        <h2 id="sources">출처</h2>
+        <ul>
+          {sources.map((source) => (
+            <li><a href={source.url} rel="noopener">{source.title}</a> ({longDate(source.checked)} 확인)</li>
+          ))}
+        </ul>
+      </section>
+    </article>
+    <aside aria-labelledby="try">
+      <h2 id="try">받은 공지로 바로 해 보기</h2>
+      <p>공지 글을 넣으면 시험과 과제 날짜를 찾아 보여 줘요. 가입하지 않아도 되고, 글은 서버로 보내지 않아요.</p>
+      <a class="cta" href="/#demo">공지 글 넣어 보기</a>
+    </aside>
+    <nav aria-labelledby="more">
+      <h2 id="more">다른 글</h2>
+      <ul>{others.map(({ id, data }) => <li><a href={`/posts/${id}/`}>{data.title}</a></li>)}</ul>
+    </nav>
+  </main>
+</Site>
