@@ -255,22 +255,26 @@ describe('/api/hit 제한', () => {
   const fill = (count: number, day: string) =>
     api.db.prepare("INSERT INTO daily_counts (day, name, path, source, is_test, count) VALUES (?, 'view', '/app/', '', 1, ?)").bind(day, count).run();
 
-  it('주소마다 1분에 30번까지 세고, 넘으면 세지 않고 204로 답한다', async () => {
-    for (let i = 0; i < 31; i++) expect((await hit()).status).toBe(204);
-    expect(await total()).toBe(30);
+  it('주소마다 15분에 100번까지 세고, 넘으면 세지 않고 204로 답한다', async () => {
+    // 한꺼번에 보내도 DB가 하나씩 센다.
+    const sent = await Promise.all(Array.from({ length: 110 }, () => hit()));
+    expect(new Set(sent.map(({ status }) => status))).toEqual(new Set([204]));
+    expect(await total()).toBe(100);
     await hit({ ip: '192.0.2.2' });
-    expect(await total()).toBe(31);
-    await hit({ now: DAY + MINUTE });
-    expect(await total()).toBe(32);
+    expect(await total()).toBe(101);
+    await hit({ now: DAY + 15 * MINUTE - 1 });
+    expect(await total()).toBe(101);
+    await hit({ now: DAY + 15 * MINUTE });
+    expect(await total()).toBe(102);
     expect(JSON.stringify(await dump(api))).not.toContain('192.0.2.');
   });
 
-  it('하루에 이름마다 모두 더해 20,000번까지만 세고, 넘은 뒤에는 DB를 부르지 않는다', async () => {
+  it('하루에 이름마다 모두 더해 10,000번까지만 세고, 넘은 뒤에는 DB를 부르지 않는다', async () => {
     const now = DAY + 86_400_000;
-    await fill(19_998, '2031-05-06');
+    await fill(9_998, '2031-05-06');
     const send = (i: number, more = {}) => hit({ now, ip: `198.51.100.${i}`, path: '/posts/', ...more });
     await Promise.all(Array.from({ length: 10 }, (_, i) => send(i)));
-    expect(await total()).toBe(20_000);
+    expect(await total()).toBe(10_000);
 
     const DB = { prepare: vi.fn() } as unknown as typeof api.db;
     expect((await send(20, { DB })).status).toBe(204);
@@ -279,6 +283,6 @@ describe('/api/hit 제한', () => {
     await send(21, { name: 'demo' });
     expect(await total('demo')).toBe(1);
     await send(22, { now: now + 86_400_000 });
-    expect(await total()).toBe(20_001);
+    expect(await total()).toBe(10_001);
   });
 });
