@@ -1,0 +1,29 @@
+---
+import type { ComponentProps } from 'astro/types';
+import { SITE_NAME } from '../site';
+import '../styles/site.css';
+import LegalLinks from '../legal/LegalLinks.astro';
+import Base from './Base.astro';
+
+type Props = ComponentProps<typeof Base>;
+---
+<Base {...Astro.props}>
+  <div class="site">
+    <header class="site-head">
+      <a class="site-name" href="/">{SITE_NAME}</a>
+      <nav aria-label="사이트">
+        <a href="/#price">가격</a>
+        <a href="/posts/">글</a>
+        <a href="/app/">로그인</a>
+      </nav>
+    </header>
+    <slot />
+    <footer class="site-foot">
+      <LegalLinks />
+      <p>{SITE_NAME}은 숭실대학교를 비롯한 어느 학교의 공식 서비스도 아니에요.</p>
+      <p>
+        쿠키 없이 날짜별 합계만 세요. 세는 것은 연 화면, 들어온 곳(네이버, 구글 같은 이름), 공지 넣어 보기, 가입, 첫 일정, 일정 3개, 무료 붙여넣기를 다 쓴 횟수예요. 접속 주소, 이메일, 일정 내용, 붙여 넣은 글은 이 숫자에 넣지 않아요.
+      </p>
+    </footer>
+  </div>
+</Base>

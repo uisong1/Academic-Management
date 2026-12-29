@@ -26,11 +26,9 @@ export async function createTestApi() {
 
   const dir = new URL('../../migrations/', import.meta.url);
   for (const file of readdirSync(dir).filter((name) => name.endsWith('.sql')).sort()) {
-    const statements = readFileSync(new URL(file, dir), 'utf8')
-      .replace(/--.*$/gm, '')
-      .split(';')
-      .map((sql) => sql.trim())
-      .filter(Boolean);
+    const sql = readFileSync(new URL(file, dir), 'utf8').replace(/--.*$/gm, '');
+    // 트리거는 안쪽에 세미콜론이 있어서 END까지 한 문장으로 본다.
+    const statements = (sql.match(/\s*CREATE TRIGGER[\s\S]*?\nEND;|[^;]+;/g) ?? []).map((each) => each.trim());
     await db.batch(statements.map((sql) => db.prepare(sql)));
   }
 

@@ -1,0 +1,15 @@
+---
+import { LEGAL_PREVIEW, LEGAL_READY } from '../site';
+---
+{(LEGAL_READY || LEGAL_PREVIEW) && (
+  <nav class="legal-links" aria-label="약관">
+    <a href="/privacy/"><strong>개인정보처리방침</strong></a>
+    <a href="/terms/">이용약관</a>
+  </nav>
+)}
+
+<style>
+  .legal-links { display: flex; justify-content: center; gap: 1.5rem; padding: 0.5rem 1.25rem; }
+  .legal-links a { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); }
+  :global(.site-foot) .legal-links { justify-content: flex-start; padding-inline: 0; }
+</style>

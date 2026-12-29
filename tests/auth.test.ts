@@ -168,7 +168,7 @@ describe('로그인과 세션', () => {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB '_cf_*' AND name NOT GLOB 'sqlite_*'")
       .all<{ name: string }>();
     const names = (tables as { name: string }[]).map((t) => t.name);
-    expect(names.sort()).toEqual(['auth_attempts', 'courses', 'imports', 'items', 'sessions', 'signup_invites', 'users']);
+    expect(names.sort()).toEqual(['auth_attempts', 'courses', 'daily_counts', 'imports', 'items', 'sessions', 'signup_invites', 'user_milestones', 'users']);
     const rows = await Promise.all(names.map((name) => api.db.prepare(`SELECT * FROM ${name}`).all()));
     const dump = JSON.stringify(rows);
 

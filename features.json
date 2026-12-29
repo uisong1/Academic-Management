@@ -367,8 +367,8 @@
         "실제 제품으로 돌린 예시와 성공, 실패 수가 있다",
         "배포 주소에서 열리고 제목, 설명, 작성일, 출처가 있다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 738df3f, docs/verification/2026-12-29-landing.md",
+      "passes": true
     },
     {
       "id": "POST-02",
@@ -379,8 +379,8 @@
         "공식 자료에 없는 날짜를 적지 않는다",
         "배포 주소에서 열리고 제목, 설명, 작성일, 출처가 있다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 738df3f, docs/verification/2026-12-29-landing.md",
+      "passes": true
     },
     {
       "id": "POST-03",
@@ -391,8 +391,8 @@
         "숭실대에서 확인하지 못한 부분은 그렇다고 적는다",
         "배포 주소에서 열리고 제목, 설명, 작성일, 출처가 있다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 738df3f, docs/verification/2026-12-29-landing.md",
+      "passes": true
     },
     {
       "id": "POST-04",
@@ -402,8 +402,8 @@
         "실제 화면이나 공식 자료에 근거한 순서가 있다",
         "배포 주소에서 열리고 제목, 설명, 작성일, 출처가 있다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 738df3f, docs/verification/2026-12-29-landing.md",
+      "passes": true
     },
     {
       "id": "POST-05",
@@ -413,8 +413,8 @@
         "예시 학기 데이터로 해 본 결과가 있고 예시라고 밝힌다",
         "배포 주소에서 열리고 제목, 설명, 작성일, 출처가 있다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 738df3f, docs/verification/2026-12-29-landing.md",
+      "passes": true
     },
     {
       "id": "SEO-01",
@@ -426,8 +426,8 @@
         "구글과 네이버 확인 태그 자리가 있다",
         "두 곳의 등록 순서가 HUMAN_TODO.md에 있다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 738df3f, docs/verification/2026-12-29-landing.md",
+      "passes": true
     },
     {
       "id": "METRIC-01",
@@ -438,8 +438,8 @@
         "일정 내용, 이메일, 붙여넣은 글을 측정 정보에 넣지 않는다",
         "시험 방문과 실제 방문을 나눌 수 있다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 738df3f, docs/verification/2026-12-29-landing.md",
+      "passes": true
     },
     {
       "id": "METRIC-02",
@@ -461,8 +461,8 @@
         "npm test, npm run typecheck, npm run build의 통과 출력이 있다",
         "배포된 커밋과 시험한 커밋이 같다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 738df3f, docs/verification/2026-12-29-landing.md",
+      "passes": true
     },
     {
       "id": "OPS-02",

@@ -1,0 +1,24 @@
+---
+import { getCollection } from 'astro:content';
+import Site from '../../layouts/Site.astro';
+import { SITE_NAME, longDate } from '../../site';
+
+const posts = (await getCollection('posts')).sort((a, b) => b.data.published.localeCompare(a.data.published) || a.id.localeCompare(b.id));
+---
+<Site
+  title={`시험과 과제 일정 관리 글 모음 | ${SITE_NAME}`}
+  description="숭실대 시험 기간 확인법, LMS 과제를 캘린더로 옮기는 법, 공지에서 날짜를 찾아본 결과처럼 직접 해 보거나 공식 자료를 확인하고 쓴 글을 모았어요."
+>
+  <main class="post">
+    <h1>시험과 과제 일정 챙기는 법</h1>
+    <ul class="post-list">
+      {posts.map(({ id, data }) => (
+        <li>
+          <a href={`/posts/${id}/`}>{data.title}</a>
+          <p>{data.description}</p>
+          <p class="byline"><time datetime={data.published}>{longDate(data.published)}</time></p>
+        </li>
+      ))}
+    </ul>
+  </main>
+</Site>

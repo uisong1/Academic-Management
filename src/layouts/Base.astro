@@ -1,7 +1,10 @@
 ---
-interface Props { title: string; description: string; noindex?: boolean }
-const { title, description, noindex = false } = Astro.props;
+import { GOOGLE_VERIFICATION, NAVER_VERIFICATION, SITE_NAME } from '../site';
+
+interface Props { title: string; description: string; noindex?: boolean; article?: boolean; jsonLd?: object[] }
+const { title, description, noindex = false, article = false, jsonLd = [] } = Astro.props;
 const canonical = new URL(Astro.url.pathname, Astro.site);
+const image = new URL('/og.png', Astro.site);
 ---
 <!doctype html>
 <html lang="ko">
@@ -11,10 +14,34 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
     <title>{title}</title>
     <meta name="description" content={description} />
     {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonical} />}
+    {!noindex && (
+      <>
+        <meta property="og:type" content={article ? 'article' : 'website'} />
+        <meta property="og:site_name" content={SITE_NAME} />
+        <meta property="og:locale" content="ko_KR" />
+        <meta property="og:title" content={title} />
+        <meta property="og:description" content={description} />
+        <meta property="og:url" content={canonical} />
+        <meta property="og:image" content={image} />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta name="twitter:card" content="summary_large_image" />
+      </>
+    )}
+    {GOOGLE_VERIFICATION && <meta name="google-site-verification" content={GOOGLE_VERIFICATION} />}
+    {NAVER_VERIFICATION && <meta name="naver-site-verification" content={NAVER_VERIFICATION} />}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    {jsonLd.map((data) => (
+      <script is:inline type="application/ld+json" set:html={JSON.stringify(data).replaceAll('<', '\\u003c')} />
+    ))}
   </head>
   <body><slot /></body>
 </html>
+
+<script>
+  import { countPage } from '../scripts/count';
+  countPage();
+</script>
 
 <style is:global>
   :root { color-scheme: light; --ink: #17211c; --muted: #55625b; --paper: #fbfaf6; --accent: #1f6b4a; }
