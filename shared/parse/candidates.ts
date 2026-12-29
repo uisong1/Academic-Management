@@ -2,10 +2,11 @@ import { addDays, weekday } from '../kst';
 import { type Candidate, type DateToken, DAYS, type Kind, MSG, type TimeToken, type Unit, lowerBound, within } from './types';
 import {
   APPROX_AFTER, ARRIVAL, CHANGED_LINE, COURTESY, DATE_LABEL, DETAIL_LABEL, findCues, foreignThing, HARMLESS_CHANGE, kindsOf,
-  LEFT_CLOCK, namedThing, LEFT_NUMBER, LEFT_TIME, nearestAcross, nearestKind, NOT_EVENT, NOT_EVENT_WORDS, NOT_LEFTOVER, oddNext, OFFICE, OTHER_EVENT,
+  LEFT_CLOCK, namedThing, LEFT_NUMBER, LEFT_TIME, nearestAcross, nearestKind, NOT_EVENT, NOT_EVENT_WORDS, NOT_LEFTOVER, oddNext, OFFICE, OTHER_EVENT, PAPERWORK,
   RE_PLACE, RE_SCOPE, SHARED, spotsOf, SUSPICIOUS, UNSURE, UNSURE_DOC, WEAK_EXAM, WEAK_WORK,
 } from './cues';
-import { NEW_AFTER, readDoc } from './units';
+import { NEW_AFTER } from './owners';
+import { readDoc } from './units';
 import { askedDates, cancelledKinds, ownDates, titleOwnsDate, withoutAsides } from './topics';
 import { cleanTitle, details, phrase, rowName } from './details';
 import { type LeftOut, leftOut, skippedLines } from './skipped';
@@ -281,6 +282,8 @@ interface UnitFacts {
   foreignDue: boolean;
   /** 시험·과제라는 말 없이 내라고 한 것의 이름. "공결 서류" */
   foreign: string;
+  /** 위에 "휴학원서 안내"처럼 서류 이름이 있는가 */
+  paperAbove: boolean;
   /** 시험·과제라는 말이 없는 단위에서 제목으로 쓸, 내라고 한 것의 이름 */
   thing: string;
   /** 마감이라는 말뿐이고 제출이나 결과물을 뜻하는 말이 없는가 */
@@ -341,6 +344,7 @@ function readUnit(scan: Scan, trail: Trail, u: Unit, index: number): UnitFacts {
     otherEvent: OTHER_EVENT.test(own) || above.some((x) => x.rest.length <= 40 && OTHER_EVENT.test(x.rest)),
     foreignDue: /[가-힣]{2}\s?$/.test(beforeDue) && !WEAK_WORK.test(beforeDue) && !/(?:제출|최종|온라인|기한|이번|최대|자동)\s?$/.test(beforeDue),
     foreign: ownCues.length > 0 && ownCues.every((c) => c.generic) ? foreignThing(own) : '',
+    paperAbove: above.some((x) => PAPERWORK.test(x.rest.slice(0, 200))),
     thing: ownCues.length === 0 ? (/[을를]\s?\u0001/.test(own) ? foreignThing(own) : '') : ownCues.every((c) => c.generic) ? namedThing(own) : '',
     vagueDue: !ownCues.some((c) => c.word === '제출') && !WEAK_WORK.test(own.replace(/까지/g, '')),
     wordy: own.replace(RE_PLACE, '').replace(FILLER, '') !== '',
@@ -367,6 +371,8 @@ interface TitleFacts {
   suspicious: boolean;
   otherEvent: boolean;
   unsure: boolean;
+  /** 서류 이름이 있는가 */
+  paper: boolean;
   odd: Record<Kind, boolean>;
 }
 const titleCache = new WeakMap<Unit, TitleFacts>();
@@ -379,6 +385,7 @@ function titleFacts(u: Unit): TitleFacts {
       suspicious: SUSPICIOUS.test(withoutAsides(title)),
       otherEvent: OTHER_EVENT.test(title),
       unsure: UNSURE.test(title),
+      paper: PAPERWORK.test(said),
       odd: { exam: oddNext(said, 'exam'), assignment: oddNext(said, 'assignment') },
     };
     titleCache.set(u, facts);
@@ -422,6 +429,8 @@ function pickKind(scan: Scan, trail: Trail, f: UnitFacts, d: DateToken, flag: Fl
   if (f.ownCues.length === 0) flag(f.otherEvent, MSG.notEvent);
   flag(found.titleUnit !== f.u && !titleOwnsDate(found.titleUnit, DATE_LABEL.test(f.u.rest)), MSG.notEvent);
   flag(d.date === scan.today && (f.ownCues.length === 0 || !scan.single), MSG.today);
+  const paper = f.paperAbove || titleFacts(f.u).paper || titleFacts(found.titleUnit).paper;
+  flag(paper && noMain(f.u) && noMain(found.titleUnit), MSG.noKind);
   flag(titleFacts(f.ownCues.length > 0 ? f.u : found.titleUnit).odd[found.kind], MSG.notEvent);
   return found;
 }

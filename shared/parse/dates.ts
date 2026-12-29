@@ -93,13 +93,63 @@ interface Packed {
   times: TimeToken[];
   rest: string;
   /** 날짜와 시각처럼 보이지만 읽지 못한 자리 */
-  unread: { start: number; end: number } | null;
+  unread: { start: number; end: number }[];
+}
+
+const LABEL_BEFORE = /(?:마감일?|기한|기간|일시|날짜|일자|제출일|시험일)\s?[은는:]?\s?$/;
+const ID_BEFORE = /(?:분반|과목|학수|수강생|회원|사번|접수|학생|이름|성명)\s?[은는:]?\s?$/;
+const DUE_BEFORE = /(?:과제|숙제|레포트|리포트|보고서|시험|고사|퀴즈|제출|마감|기한|기간|일시|날짜|일자|까지)[^\n]{0,8}$/;
+const RE_SIX = /(?<![\dA-Za-z]|\d[-.:/])(\d{2})(\d{2})(\d{2})(\s?\(([일월화수목금토])(?:요일)?\))?(?:\s?[~-]\s?(\d{2})(\d{2})(\d{2})(\s?\(([일월화수목금토])(?:요일)?\))?)?(?![\dA-Za-z]|[-.:/]\d)(?:([\s,]{1,3})(\d{2})(\d{2})(?!\d|\s?(?:호|번|명|원|점|자|쪽)))?/g;
+
+/**
+ * "270426 23:59"처럼 붙여 쓴 연월일. 학번, 호실, 과목 코드일 수 있어서 오늘 둘레의 있는 날짜이고,
+ * 뒤에 시각·요일·"까지"가 있거나 앞에 "마감", "일시" 같은 이름표가 있을 때만 읽는다. 늘 확인 필요로 둔다.
+ */
+function findSix(text: string, today: string, out: Packed): string {
+  const token = (start: number, end: number, y: string, mo: string, d: string, day: string | undefined): DateToken | null => {
+    const [year, month, date] = [2000 + Number(y), Number(mo), Number(d)];
+    if (!validDate(year, month, date)) return null;
+    const away = daysBetween(today, iso(year, month, date));
+    if (away < -60 || away > 240) return null;
+    const t = newDate(start, end, year, month, date);
+    t.issues.push(MSG.loose);
+    if (day) t.weekdays.push(DAYS.indexOf(day));
+    return t;
+  };
+  return take(text, RE_SIX, (m) => {
+    const end = m.index + m[0].length;
+    const before = text.slice(Math.max(0, m.index - 24), m.index);
+    const after = text.slice(end, end + 8);
+    if (CODE_BEFORE.test(before) || ID_BEFORE.test(before) || CODE_AFTER.test(after)) return false;
+    const firstEnd = m.index + 6 + (m[4]?.length ?? 0);
+    const dayEnd = m[11] === undefined ? end : end - 4 - m[11].length;
+    const from = token(m.index, firstEnd, m[1]!, m[2]!, m[3]!, m[5]);
+    const to = m[6] === undefined ? null : token(dayEnd - 6 - (m[9]?.length ?? 0), dayEnd, m[6], m[7]!, m[8]!, m[10]);
+    const clock = m[12] !== undefined && Number(m[12]) <= 24 && Number(m[13]) <= 59;
+    const timed = clock || /^[\s,]{0,3}\u0001/.test(after);
+    const due = /^\s?까지/.test(after);
+    const cue = DUE_BEFORE.test(before);
+    if (!LABEL_BEFORE.test(before) && !due && !(m[5] ?? m[10]) && !(timed && cue)) {
+      // 날짜일 수도 있는 숫자는 읽지 않고 넣지 않은 줄로만 알린다.
+      if (from && cue) out.unread.push({ start: m.index, end });
+      return false;
+    }
+    if (!from || (m[6] !== undefined && !to) || (m[11] !== undefined && !clock)) {
+      out.unread.push({ start: m.index, end });
+      return false;
+    }
+    if (to) from.to = to;
+    out.dates.push(from);
+    if (clock) out.times.push(readTime(end - 4, end, '', Number(m[12]), Number(m[13]), m[12]!));
+    return true;
+  });
 }
 
 /** "0423 2359"처럼 붙여 쓴 월일과 시각. 시험·과제 단서가 있는 글에서만 읽고 늘 확인 필요로 둔다. */
-export function findPacked(text: string, hasCue: boolean): Packed {
-  const out: Packed = { dates: [], times: [], rest: text, unread: null };
-  if (!hasCue || !/\d{4}/.test(text)) return out;
+export function findPacked(source: string, hasCue: boolean, today: string): Packed {
+  const out: Packed = { dates: [], times: [], rest: source, unread: [] };
+  if (!hasCue || !/\d{4}/.test(source)) return out;
+  const text = findSix(source, today, out);
   const others = /\d\s?[./월-]\s?\d/.test(text);
   out.rest = take(text, /(?<!\d)(\d{2})(\d{2})(?!\d)(?:(\s?\(([일월화수목금토])(?:요일)?\)|\s?([일월화수목금토])요일)?([\s,]{1,3})(\d{2})(\d{2})(?!\d))?/g, (m) => {
     const end = m.index + m[0].length;
@@ -112,7 +162,7 @@ export function findPacked(text: string, hasCue: boolean): Packed {
     const clock = pair && h <= 24 && min <= 59;
     // 혼자 있는 숫자는 0으로 시작하고 다른 날짜가 없을 때만 날짜로 본다. "1030"은 시각일 수 있다.
     if (!month || (pair ? !clock : others || mo > 9)) {
-      if (pair && !others && mo < 20) out.unread ??= { start: m.index, end };
+      if (pair && !others && mo < 20 && out.unread.length === 0) out.unread.push({ start: m.index, end });
       return false;
     }
     const dayEnd = m.index + 4 + (m[3]?.length ?? 0);
