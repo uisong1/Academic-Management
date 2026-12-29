@@ -17,8 +17,8 @@
         "틀린 비밀번호로는 로그인되지 않는다",
         "복구 코드로 비밀번호를 바꿀 수 있고, 쓴 코드는 다시 쓸 수 없다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 34f6a85, docs/verification/2026-12-29-first-version.md",
+      "passes": true
     },
     {
       "id": "AUTH-02",
@@ -29,8 +29,8 @@
         "DB에 비밀번호, 세션 토큰, 복구 코드 원문이 없다",
         "로그인 실패를 반복하면 시도가 제한된다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 34f6a85, docs/verification/2026-12-29-first-version.md",
+      "passes": true
     },
     {
       "id": "AUTH-03",
@@ -78,8 +78,8 @@
         "시각 없이 저장하면 '시각 미정'으로 보인다",
         "새로고침과 다른 브라우저 로그인 뒤에도 같다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 34f6a85, docs/verification/2026-12-29-first-version.md",
+      "passes": true
     },
     {
       "id": "ITEM-02",
@@ -89,8 +89,8 @@
         "과목, 마감, 제출 방법을 넣은 과제를 추가, 수정, 삭제할 수 있다",
         "완료하면 급한 목록에서 빠지고 되돌릴 수 있다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 34f6a85, docs/verification/2026-12-29-first-version.md",
+      "passes": true
     },
     {
       "id": "VIEW-01",
@@ -102,8 +102,8 @@
         "지난 미완료 과제가 '지난 마감'에 남아 있다",
         "기기 시간대를 바꿔도 날짜와 D-day가 한국 시간과 맞다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 34f6a85, docs/verification/2026-12-29-first-version.md",
+      "passes": true
     },
     {
       "id": "VIEW-02",
@@ -114,8 +114,8 @@
         "목록과 월 달력을 바꿔 볼 수 있다",
         "같은 날 시험이 2개 이상이면 안내가 보인다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 34f6a85, docs/verification/2026-12-29-first-version.md",
+      "passes": true
     },
     {
       "id": "VIEW-03",
@@ -125,8 +125,8 @@
         "너비 360px에서 가로로 넘치지 않고 추가, 완료, 붙여넣기가 된다",
         "키보드만으로 일정을 추가할 수 있고 입력칸에 이름표가 있다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 34f6a85, docs/verification/2026-12-29-first-version.md",
+      "passes": true
     },
     {
       "id": "PASTE-01",
@@ -138,8 +138,8 @@
         "종류와 날짜를 맞힌 비율이 90% 이상이다",
         "틀린 날짜를 '확인 필요' 표시 없이 내놓은 예시가 0개다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 34f6a85, docs/verification/2026-12-29-first-version.md",
+      "passes": true
     },
     {
       "id": "PASTE-02",
@@ -151,8 +151,8 @@
         "'확인 필요'인 날짜를 정하기 전에는 그 줄이 저장되지 않는다",
         "일정을 못 찾으면 직접 입력으로 이어진다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 34f6a85, docs/verification/2026-12-29-first-version.md",
+      "passes": true
     },
     {
       "id": "PASTE-03",
@@ -162,8 +162,8 @@
         "붙여넣기부터 저장까지의 네트워크 기록에 원문이 없다",
         "서버로는 확인한 일정 항목만 간다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 34f6a85, docs/verification/2026-12-29-first-version.md",
+      "passes": true
     },
     {
       "id": "ICS-01",
@@ -187,8 +187,8 @@
         ".ics 파일에 시험과 과제의 제목, 시각, 장소가 들어 있다",
         "캘린더 앱 1개 이상에 넣어 한국 시간이 맞는 것을 확인한다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 34f6a85, docs/verification/2026-12-29-first-version.md",
+      "passes": true
     },
     {
       "id": "PUSH-01",
@@ -225,8 +225,8 @@
         "직접 입력은 한도 뒤에도 된다",
         "남은 횟수가 화면에 보인다"
       ],
-      "evidence": null,
-      "passes": false
+      "evidence": "2026-12-29, 34f6a85, docs/verification/2026-12-29-first-version.md",
+      "passes": true
     },
     {
       "id": "PLAN-02",

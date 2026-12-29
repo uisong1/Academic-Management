@@ -7,6 +7,7 @@
 - 배포 기반: 완료. https://academic-management.pages.dev 열림. push 자동 배포만 안 됨(HUMAN_TODO.md 5번)
 - 기획(SPEC.md, features.json): 작성됨
 - 제품 기능: 첫 버전(로그인, 시험과 과제, 급한 순서, 달력, 공지 붙여넣기, `.ics` 받기) 완성
+- 검사: 첫 버전 15개 항목 중 12개 통과, 3개 보류(AUTH-03, AUTH-04, ISO-01). 기록과 고칠 문제 6개는 `docs/verification/2026-12-29-first-version.md`
 - 공개 가입: 닫힘. 운영자 이름과 문의 이메일이 필요함
 
 ## 다음 작업이 알아야 할 것
@@ -57,7 +58,7 @@
 
 #### 검사하는 쪽이 확인할 항목
 
-`features.json`의 `passes`는 아직 모두 `false`다. 만든 쪽의 자동 검사는 참고만 하고 배포 주소에서 직접 눌러 확인한다.
+2026-12-29 검사 끝남. 결과는 `docs/verification/2026-12-29-first-version.md`. 만든 쪽의 자동 검사는 참고만 하고 배포 주소에서 직접 눌러 확인한다.
 
 | 준비됨 | 특히 볼 것 |
 | --- | --- |
