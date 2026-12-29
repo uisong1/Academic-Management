@@ -1,5 +1,5 @@
 import { type Cue, type DateToken, HOLE, type Kind, lowerBound, MSG, type Unit } from './types';
-import { findCues, kindsOf, RE_PLACE } from './cues';
+import { CHANGED_DOC, findCues, kindsOf, RE_PLACE } from './cues';
 
 // ── 날짜의 임자 ───────────────────────────────────────────────────────
 //
@@ -184,7 +184,8 @@ function judge(u: Unit, d: DateToken): Verdict {
   }
   // "범위는 1~6장, 10/22 15:00"처럼 딸린 말의 값이 이미 나왔으면 날짜는 시험의 것이다.
   if (/\d/.test(joined) || RE_PLACE.test(joined) || /[가-힣a-z]{2}[^,]*,/i.test(joined)) return happens ? 'event' : 'doubt';
-  if (handedIn) return 'doubt';
+  // "시험 장소가 4/27 15:00 101호에서 204호로 변경"의 날짜는 시험 날짜일 수 있다.
+  if (handedIn || CHANGED_DOC.test(spoken)) return 'doubt';
   const covered = forward && /범위[은는이가:\s]*$/.test(u.rest.slice(from, at)) && COVERED.test(spoken) && !spoken.includes(HOLE);
   return covered || (PREDICATE.test(spoken) && !happens) ? drop() : 'doubt';
 }

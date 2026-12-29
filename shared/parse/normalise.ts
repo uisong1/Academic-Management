@@ -25,7 +25,7 @@ const CHAT_DAY = new RegExp(`^[\\s-]*${STAMP}\\s*[일월화수목금토]요일[\
 const CHAT_LINE = new RegExp(`^\\s*\\[?${STAMP},?\\s*(?:오전|오후)?\\s*\\d{1,2}:\\d{2}\\]?,\\s*[^:]{1,30} : `);
 const CHAT_PC = /^\s*\[[^\]\n]{1,30}\]\s*\[(?:오전|오후)\s*\d{1,2}:\d{2}\]/;
 
-/** 메신저가 붙인 시각, 주소, 전화번호를 같은 길이의 빈칸으로 바꾼다. */
+/** 메신저가 붙인 시각, 주소, 전화번호를 같은 길이의 빈칸으로 바꾼다. "과제 7 0425 2359"는 전화번호가 아니다. */
 export function mask(line: string): string {
   if (line.length < 80 && CHAT_DAY.test(line)) return blank(line);
   return line
@@ -33,6 +33,6 @@ export function mask(line: string): string {
     .replace(CHAT_LINE, blank)
     .replace(/(?:https?:\/\/|www\.)[^\s가-힣]{1,2000}/gi, blank)
     .replace(/[\w.+-]{1,64}@[\w.-]{1,100}/g, blank)
-    .replace(/(?<!\d)(?:\+82[- ]?)?0?\d{1,3}[-. )]{1,2}\d{3,4}[-. ]\d{4}(?!\d)/g, blank)
+    .replace(/(?<!\d)(?:(?:\+82[- ]?)?0\d{1,2}|\+82[- ]?\d{1,2}|\d{1,3}(?=[-.)]))[-. )]{1,2}\d{3,4}[-. ]\d{4}(?!\d)/g, blank)
     .replace(/(?<!\d)1[568]\d\d-\d{4}(?!\d)/g, blank);
 }

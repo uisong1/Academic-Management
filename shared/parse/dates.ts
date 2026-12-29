@@ -1,5 +1,6 @@
 import { addDays, daysBetween, weekStart, weekday } from '../kst';
 import { type DateToken, DAYS, lowerBound, MSG, pad, punch, take, type TimeToken } from './types';
+import { readTime } from './times';
 
 // ── 날짜 ──────────────────────────────────────────────────────────────
 
@@ -83,8 +84,51 @@ const RE_RELWEEK = /(?<![가-힣])(이번|요번|금|다음|담|차|다다음|�
 const RE_VAGUE =
   /(?<!\d)\d{1,2}월\s?(?:초|말|중순|하순|중(?!간)|(?:첫|둘|셋|넷|다섯|마지막)\S?\s?째?\s?주|\d\s?주차?)|(?<![가-힣])(?:이번|요번|다음|담|다다음)\s?(?:주말|주(?!차|간)|수업|시간)|(?<![가-힣])주말/g;
 
-export function findDates(withoutTimes: string, today: string): { tokens: DateToken[]; rest: string } {
-  const tokens: DateToken[] = [];
+/** 학번, 전화번호, 호실처럼 날짜가 아닌 네 자리 숫자의 앞뒤 말 */
+const CODE_BEFORE = /(?:학번|번호|코드|전화|내선|연락처|문의|비밀번호|비번|암호|계좌|ID|PW|tel|강의실|고사장|시험장|교실|좌석|[가-힣](?:관|동|홀|센터)|시간|시각|0\d{1,2}|\d{3,})\s?[은는:.-]?\s?$/i;
+const CODE_AFTER = /^\s?(?:호|실|강의실|번(?!까지)|원|명|점|분반|자|단어|쪽|페이지|학번|[-.\d:/])/;
+
+interface Packed {
+  dates: DateToken[];
+  times: TimeToken[];
+  rest: string;
+  /** 날짜와 시각처럼 보이지만 읽지 못한 자리 */
+  unread: { start: number; end: number } | null;
+}
+
+/** "0423 2359"처럼 붙여 쓴 월일과 시각. 시험·과제 단서가 있는 글에서만 읽고 늘 확인 필요로 둔다. */
+export function findPacked(text: string, hasCue: boolean): Packed {
+  const out: Packed = { dates: [], times: [], rest: text, unread: null };
+  if (!hasCue || !/\d{4}/.test(text)) return out;
+  const others = /\d\s?[./월-]\s?\d/.test(text);
+  out.rest = take(text, /(?<!\d)(\d{2})(\d{2})(?!\d)(?:(\s?\(([일월화수목금토])(?:요일)?\)|\s?([일월화수목금토])요일)?([\s,]{1,3})(\d{2})(\d{2})(?!\d))?/g, (m) => {
+    const end = m.index + m[0].length;
+    if (CODE_BEFORE.test(text.slice(Math.max(0, m.index - 12), m.index))) return false;
+    if (CODE_AFTER.test(text.slice(end, end + 6))) return false;
+    const [mo, d] = [Number(m[1]), Number(m[2])];
+    const [h, min] = [Number(m[7]), Number(m[8])];
+    const pair = m[7] !== undefined;
+    const month = mo >= 1 && mo <= 12 && d >= 1 && d <= 31;
+    const clock = pair && h <= 24 && min <= 59;
+    // 혼자 있는 숫자는 0으로 시작하고 다른 날짜가 없을 때만 날짜로 본다. "1030"은 시각일 수 있다.
+    if (!month || (pair ? !clock : others || mo > 9)) {
+      if (pair && !others && mo < 20) out.unread ??= { start: m.index, end };
+      return false;
+    }
+    const dayEnd = m.index + 4 + (m[3]?.length ?? 0);
+    const t = newDate(m.index, dayEnd, null, mo, d);
+    t.issues.push(MSG.loose);
+    const day = m[4] ?? m[5];
+    if (day) t.weekdays.push(DAYS.indexOf(day));
+    out.dates.push(t);
+    if (pair) out.times.push(readTime(end - 4, end, '', h, min, m[7]!));
+    return true;
+  });
+  return out;
+}
+
+export function findDates(withoutTimes: string, today: string, packed: DateToken[] = []): { tokens: DateToken[]; rest: string } {
+  const tokens: DateToken[] = [...packed];
   let rest = withoutTimes;
   const add = (m: { index: number; 0: string }, y: number | null, mo: number, d: number): DateToken => {
     const t = newDate(m.index, m.index + m[0].length, y, mo, d);
@@ -217,7 +261,7 @@ export function findDates(withoutTimes: string, today: string): { tokens: DateTo
   let passed = 0;
   rest = take(
     rest,
-    /(?<![\d/월]|\d[.:])(\d{1,2})(?:\s?일(?!간|\s?이내|\s?정도|\s?동안|차|\s?전|\s?후|째|\s?연속|\s?이상|\s?안에)|(?<=[,·]\s?\d{1,2})(?=\s{0,3}(?:$|[,)\u0001]|에|까지))|(?<=[~-]\s?\d{1,2})(?!\d|\s?(?:[:/.\d]|시|장|쪽|페이지|단원|챕터|주차|강|점|%|호|층|번|명|분|교시|월|학점)))/g,
+    /(?<![\d/월]|\d[.:])(\d{1,2})(?:\s?일(?!간|정(?!도)|시(?!험)|자|\s?이내|\s?정도|\s?동안|차|\s?전|\s?후|째|\s?연속|\s?이상|\s?안에)|(?<=[,·]\s?\d{1,2})(?=\s{0,3}(?:$|[,)\u0001]|에|까지))|(?<=[~-]\s?\d{1,2})(?!\d|\s?(?:[:/.\d]|시|장|쪽|페이지|단원|챕터|주차|강|점|%|호|층|번|명|분|교시|월|학점)))/g,
     (m) => {
       while (passed < tokens.length && tokens[passed]!.end <= m.index) passed++;
       const prev = [extra.at(-1), tokens[passed - 1]].find((t) => nearby(t, m.index));

@@ -97,6 +97,34 @@ describe('예시 공지', () => {
   );
 });
 
+describe('일정이 여러 개인 글', () => {
+  const key = (c: { kind: string; date: string | null; time: string | null }) => `${c.kind} ${c.date} ${c.time}`;
+  it.each(notices.filter((n) => n.strict))('빠지거나 남는 일정이 없다: $name', (n) => {
+    const { items, skipped } = readNotice(n.text, n.today);
+    expect(items.map(key).sort(), JSON.stringify({ items, skipped }, null, 1)).toEqual(n.expected.map(key).sort());
+    for (const e of n.expected) expect(items.find((c) => exact(c, e))!.checks.length > 0, show(items)).toBe(e.needsCheck);
+    n.titles?.forEach((title, i) => expect(items.find((c) => exact(c, n.expected[i]!))!.title).toBe(title));
+  });
+  it('바뀌기 전 날짜만 넣지 않은 줄에 남는다', () => {
+    expect(readNotice('과제 2는 4/18에서 4/25로 연장\n과제 3은 5/2(일)까지', '2027-04-13').skipped).toEqual(['과제 2는 4/18에서 4/25로 연장']);
+  });
+  it.each(['과제5 마감 1332 2359', '과제5 마감 0423 2375'])('읽지 못한 붙은 숫자는 어딘가에 남는다: %s', (text) => {
+    const { items, skipped } = readNotice(text, '2027-04-13');
+    expect(items.length + skipped.length).toBeGreaterThan(0);
+    expect(items.every((c) => c.checks.length > 0)).toBe(true);
+  });
+  it.each(['과제 3 제출자는 학번 2023 0423', '시험장 정보관 0423호', '문의 02 820 0423 과제 조교', '중간고사 강의실 0423'])('다른 숫자를 날짜로 읽지 않는다: %s', (text) => {
+    expect(parseNotice(text, '2027-04-13')).toEqual([]);
+  });
+  it.each([
+    ['개인 사정으로 시험을 못 보는 학생은 4/22(목) 10:00에 추가 시험을 봅니다.', /^(?!으로|사정으로)/],
+    ['4/22(목)으로 시험이 정해졌습니다.', /^시험$/],
+    ['지각 제출 마감 4/28(수)', /^과제$/],
+  ])('제목을 조사로 시작하지 않는다: %s', (text, title) => {
+    for (const c of parseNotice(text, '2027-04-13')) expect(c.title).toMatch(title);
+  });
+});
+
 describe('값의 모양', () => {
   it('제목, 장소, 범위, 제출 방법을 채운다', () => {
     const [e] = parseNotice('자료구조 중간고사\n일시: 10/20(화) 15:00\n장소: 정보관 101호\n범위: 1~5장', '2026-10-13');
@@ -188,6 +216,7 @@ describe('긴 글', () => {
     ['숫자', '1'], ['영문자', 'a'], ['한글', '가'], ['공백', ' '], ['공백과 숫자', '1 '],
     ['점 숫자', '1.'], ['빗금', '1/'], ['물결', '~'], ['괄호', '('], ['단서', '시험'], ['시각', '15:00 '], ['빈 줄', '\n'],
     ['월만 반복', '10월 '], ['바뀐 날짜 반복', '변경 10/20에서 '], ['범위와 날짜 반복', '시험 범위는 10/20 '], ['없다는 말 반복', '시험은 없고 '],
+    ['붙은 숫자 날짜', '과제 0423 2359 '], ['바뀐 일정 반복', '과제 2는 4/20에서 4/27로 변경, '], ['로가 붙은 날짜 반복', '4/27로 연기 '],
   ])('1만 자를 200ms 안에 읽는다: %s', (_name, unit) => {
     const text = long(unit);
     parseNotice(text.slice(0, 500), '2026-10-13');
@@ -197,7 +226,7 @@ describe('긴 글', () => {
   });
 
   // 길이가 4배일 때 제곱 시간이면 16배가 된다. 넘었을 때만 다시 재서 가장 빠른 값을 견준다.
-  it.each(['10월 ', '변경 10/20에서 ', '10/20 ', '시험 10/20 15:00 ', '과제 10/20 15:00, ', '10/20\n', '시험 범위는 10/20 ', '시험은 없고 ', '시험 '])(
+  it.each(['10월 ', '변경 10/20에서 ', '10/20 ', '시험 10/20 15:00 ', '과제 10/20 15:00, ', '10/20\n', '시험 범위는 10/20 ', '시험은 없고 ', '시험 ', '과제 0423 2359 ', '과제 2는 4/20에서 4/27로 변경, ', '4/27, ', '4/27로 연기 '])(
     '글이 4배 길어져도 시간이 제곱으로 늘지 않는다: %j',
     (unit) => {
       const [short, large4] = [10_000, 40_000].map((n) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n)) as [string, string];

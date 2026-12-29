@@ -14,7 +14,7 @@ const RE_HOUR = new RegExp(
 );
 const RE_AMPM_HOUR = /(?<!\d|\d[:.])(\d{1,2})\s?([ap])\.?m\b\.?/gi;
 
-function readTime(start: number, end: number, half: string, h: number, m: number, raw: string): TimeToken {
+export function readTime(start: number, end: number, half: string, h: number, m: number, raw: string): TimeToken {
   const t: TimeToken = { start, end, value: null, issues: [], bareHour: null, meridiem: '' };
   if (h > 24 || m > 59 || (h === 24 && m > 0)) {
     t.issues.push(MSG.badTime);

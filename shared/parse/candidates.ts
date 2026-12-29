@@ -1,13 +1,13 @@
 import { addDays, weekday } from '../kst';
 import { type Candidate, type DateToken, DAYS, type Kind, MSG, type TimeToken, type Unit, lowerBound, within } from './types';
 import {
-  APPROX_AFTER, ARRIVAL, CHANGED_LINE, COURTESY, DATE_LABEL, DETAIL_LABEL, findCues, HARMLESS_CHANGE, kindsOf,
-  LEFT_CLOCK, LEFT_NUMBER, LEFT_TIME, nearestAcross, nearestKind, NOT_EVENT, NOT_EVENT_WORDS, NOT_LEFTOVER, oddNext, OFFICE, OTHER_EVENT,
+  APPROX_AFTER, ARRIVAL, CHANGED_LINE, COURTESY, DATE_LABEL, DETAIL_LABEL, findCues, foreignThing, HARMLESS_CHANGE, kindsOf,
+  LEFT_CLOCK, namedThing, LEFT_NUMBER, LEFT_TIME, nearestAcross, nearestKind, NOT_EVENT, NOT_EVENT_WORDS, NOT_LEFTOVER, oddNext, OFFICE, OTHER_EVENT,
   RE_PLACE, RE_SCOPE, SHARED, spotsOf, SUSPICIOUS, UNSURE, UNSURE_DOC, WEAK_EXAM, WEAK_WORK,
 } from './cues';
 import { NEW_AFTER, readDoc } from './units';
 import { askedDates, cancelledKinds, ownDates, titleOwnsDate, withoutAsides } from './topics';
-import { details, phrase, rowName } from './details';
+import { cleanTitle, details, phrase, rowName } from './details';
 import { type LeftOut, leftOut, skippedLines } from './skipped';
 import { FILLER, finish, type Item } from './merge';
 
@@ -227,7 +227,7 @@ function dropDates(units: Unit[]): Map<number, number[]> {
 
     function wanted(d: DateToken): boolean {
       const rest = u.text.slice(d.end - u.at, d.end - u.at + 8);
-      if (/^\s?(?:말고|아니)/.test(rest) && strong > 1) return false;
+      if (/^\s?(?:[이가]\s?)?(?:말고|아니)/.test(rest) && strong > 1) return false;
       if (d.weak) return !firm && !(nothing && d.date === null) && (u.cues.length > 0 || (strong === 0 && docCues));
       if (d.today) return u.cues.length > 0 || (strong === 0 && docCues);
       return true;
@@ -279,6 +279,10 @@ interface UnitFacts {
   otherEvent: boolean;
   /** "도서 반납 마감"처럼 마감 앞에 모르는 말이 있는가 */
   foreignDue: boolean;
+  /** 시험·과제라는 말 없이 내라고 한 것의 이름. "공결 서류" */
+  foreign: string;
+  /** 시험·과제라는 말이 없는 단위에서 제목으로 쓸, 내라고 한 것의 이름 */
+  thing: string;
   /** 마감이라는 말뿐이고 제출이나 결과물을 뜻하는 말이 없는가 */
   vagueDue: boolean;
   /** 날짜, 시각, 장소와 흔한 말을 빼고도 남는 말이 있는가 */
@@ -336,6 +340,8 @@ function readUnit(scan: Scan, trail: Trail, u: Unit, index: number): UnitFacts {
     arrival: ARRIVAL.test(said.replace(NOT_EVENT, ' ')),
     otherEvent: OTHER_EVENT.test(own) || above.some((x) => x.rest.length <= 40 && OTHER_EVENT.test(x.rest)),
     foreignDue: /[가-힣]{2}\s?$/.test(beforeDue) && !WEAK_WORK.test(beforeDue) && !/(?:제출|최종|온라인|기한|이번|최대|자동)\s?$/.test(beforeDue),
+    foreign: ownCues.length > 0 && ownCues.every((c) => c.generic) ? foreignThing(own) : '',
+    thing: ownCues.length === 0 ? (/[을를]\s?\u0001/.test(own) ? foreignThing(own) : '') : ownCues.every((c) => c.generic) ? namedThing(own) : '',
     vagueDue: !ownCues.some((c) => c.word === '제출') && !WEAK_WORK.test(own.replace(/까지/g, '')),
     wordy: own.replace(RE_PLACE, '').replace(FILLER, '') !== '',
     guess: guessKind(own) ?? guessKind(above.map((x) => x.rest).join(' ').slice(0, 500)) ?? 'exam',
@@ -444,7 +450,7 @@ function kindFromOwn(trail: Trail, f: UnitFacts, d: DateToken, flag: Flag): { ki
   const clear = parent && !trail.ownBetween ? parent.cues.filter((c) => !c.generic) : [];
   flag(clear.some((c) => c.kind === 'exam') || context.kinds.size > 1, MSG.bothKinds);
   // "도서 반납 마감"처럼 마감이라는 말만으로는 과제인지 알 수 없다.
-  flag(clear.length === 0 && (f.foreignDue || (f.vagueDue && !context.clear && !f.namedOnLine)), MSG.noKind);
+  flag(clear.length === 0 && (f.foreignDue || f.foreign !== '' || (f.vagueDue && !context.clear && !f.namedOnLine)), MSG.noKind);
   if (clear.length === 0 || !parent) return { kind, titleUnit: u };
   return { kind: kindsOf(clear).size === 1 ? clear[0]!.kind : kind, titleUnit: parent };
 }
@@ -465,6 +471,11 @@ function kindFromAround(scan: Scan, trail: Trail, f: UnitFacts, d: DateToken, fl
     flag(context.kinds.size > 0 && !context.kinds.has(last.kind), MSG.bothKinds);
     flag(f.wordy || RE_PLACE.test(own.slice(0, 500)), MSG.noKind);
     return { kind: last.kind, titleUnit: last.unit };
+  }
+  if (near === 'assignment' && guessKind(own) === 'exam') {
+    // "중간 4/27로 밀렸대, 과제는 …"의 중간은 옆에 있는 과제와 다른 일정이다.
+    flag(true, MSG.noKind);
+    return { kind: 'exam', titleUnit: u };
   }
   if (near !== null) {
     const titleUnit = sentence.units.find((x) => x.cues.some((c) => c.kind === near))!;
@@ -541,7 +552,7 @@ function pickTime(scan: Scan, f: UnitFacts, i: number, kind: Kind, date: string 
   if (mine.length === 0 && multi && sentence.times.length > 0) {
     // 같은 문장에 시각이 따로 있으면 이 일정의 시각일 수 있다.
     flag(true, MSG.sharedTime);
-    if (sentence.times.length === 1 && (f.dependent || SHARED.test(u.text + sentence.units.at(-1)!.text))) picked = sentence.times[0]!;
+    if (sentence.times.length === 1 && ((f.dependent && f.ownCues.every((c) => c.generic)) || SHARED.test(u.text + sentence.units.at(-1)!.text))) picked = sentence.times[0]!;
   }
   const pool: Found[] = mine.map((t) => ({ t, from: u }));
   if (!multi) pool.push(...timesAround(f, date, flag));
@@ -652,6 +663,7 @@ function pickTitle(scan: Scan, trail: Trail, f: UnitFacts, d: DateToken, kind: K
     const name = rowName(u);
     if (name && !title.includes(name)) title = `${name} ${title}`.trim();
   }
+  if (f.thing && (from === u || f.ownCues.length === 0)) return { title: f.thing, generic: true, from: u };
   if (noMain(from)) {
     const named =
       scan.lines.get(u.line)!.find((x) => x.cues.some((c) => c.kind === kind && !c.generic)) ??
@@ -664,6 +676,7 @@ function pickTitle(scan: Scan, trail: Trail, f: UnitFacts, d: DateToken, kind: K
       if (name.replace(/마감|제출|기한|일시|날짜|까지|\s/g, '').length >= 2) title = name;
     }
   }
+  title = title && cleanTitle(title, kind);
   // 제목이 "중간고사"뿐이면 묶음의 첫 줄이나 앞말에서 과목 이름을 찾는다.
   if (PLAIN_NAME.test(title)) {
     const first = scan.blocks.get(u.block)!.units[0]!;

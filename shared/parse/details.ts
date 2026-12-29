@@ -55,12 +55,26 @@ const TITLE_NOISE =
 
 /** 받침에 맞는 조사가 붙은 말("교수님이", "수업시간에")은 과목 이름이 아니라 앞 문장의 찌꺼기다. */
 function isLeftover(word: string): boolean {
-  if (/[가-힣](?:에서|에게|께서|한테|에|라고|다고)$/.test(word)) return true;
+  if (/[가-힣](?:에서|에게|께서|한테|에|라고|다고|으로|(?:그|원래|기존|예정|계획|일정)대로|에는|까지였던|까지인)$/.test(word)) return true;
   if (/(?:평가|국가|작가|전문가|추가|주가|물가|원가|증가|풀이|놀이|길이|높이|깊이|차이)$/.test(word)) return false;
   const m = /([가-힣])([은는이가을를])$/.exec(word);
   if (!m || word.length < 3) return false;
   const closed = (m[1]!.charCodeAt(0) - 0xac00) % 28 > 0;
   return closed === '은이을'.includes(m[2]!);
+}
+
+/** 토큰 바로 뒤에 남은 조사와 잇는말: "4/22에는", "4/27로", "그리고 퀴즈" */
+const PARTICLE =
+  '(?:으로는?|로는?|에는?|에도|에만|에서는?|까지(?:는|의|인|였던|로|이며|이고)?|부터는?|이고|이며|이라|이었던|였던|이던|인|일|자|날|은|는|이|가|을|를|의|와|과|도|만)';
+const RE_GLUED = new RegExp(`\\u0001${PARTICLE}(?=[\\s,.]|$)`, 'g');
+const RE_LEADING = new RegExp(`^(?:(?:${PARTICLE}|그리고|단|다만|또한?|하지만|그러나|한편|그대로|예정대로|원래대로|기존대로)\\s+)+`);
+/** 종류를 말하지 못하는 말만 남은 제목 */
+const ONLY_GENERIC = /^(?:제출|마감|기한|최종|지각|추가|시간|일시|날짜|due|deadline|date|\s|\d)*$/i;
+
+/** 조사로 시작하지 않게 다듬는다. "마감", "제출"처럼 이름이 없으면 종류 이름을 쓴다. */
+export function cleanTitle(title: string, kind: Kind): string {
+  const name = title.replace(RE_LEADING, '').trim();
+  return name === '' || ONLY_GENERIC.test(name) ? (kind === 'exam' ? '시험' : '과제') : name;
 }
 
 /** 단서까지의 앞말 세 낱말과 뒤따르는 번호를 제목으로 쓴다. */
@@ -69,14 +83,15 @@ export function phrase(u: Unit, kind: Kind, d: DateToken): string {
   if (!cue) return '';
   const head = u.rest
     .slice(Math.max(0, cue.at - 40), cue.at)
+    .replace(RE_GLUED, HOLE)
     .split(/[\u0001,;:|\t()\[\]!?.]/)
     .at(-1)!
     .replace(TITLE_NOISE, ' ')
     .replace(RE_SCOPE, ' ')
     .split(/\s+/)
-    .filter((w) => w && !/까지$|^(?:때문에|오전|오후|저녁|아침|밤|새벽|아|야|까지|에|은|는|이|가|을|를|의|및|이번|본|우리|얘들아|안녕하세요|대신|원래|기존|위|아래|\d{1,2}[.)]?|[-*•·▶■□○●◦※~]+)$/.test(w))
+    .filter((w) => w && !new RegExp(`^${PARTICLE}$`).test(w) && !/까지$|^(?:때문에|오전|오후|저녁|아침|밤|새벽|아|야|그리고|단|다만|학기|이에|따라|(?:예정|마감)(?:된|인|이던|이었던)|또|또한|하지만|그러나|한편|변동|변경|없이|및|이번|본|우리|얘들아|안녕하세요|대신|원래|기존|위|아래|\d{1,2}[.)]?|[-*•·▶■□○●◦※~]+)$/.test(w))
     .reduce<string[]>((kept, w) => (isLeftover(w) ? [] : [...kept.slice(-2), w]), []);
-  const tail = /^\s?#?\d{1,2}(?!\d|\.\d|\s?[%점/월일시~장주])(?:차)?/.exec(u.rest.slice(cue.at + cue.word.length))?.[0] ?? '';
+  const tail = /^\s?#?\d{1,2}(?!\d|\.\d|\s?(?:[%점/월~장주]|일(?!정|시|자)|시(?!험|간)))(?:차)?/.exec(u.rest.slice(cue.at + cue.word.length))?.[0] ?? '';
   const after = u.rest.slice(cue.at + cue.word.length + tail.length);
   const course = /^\s?\(([가-힣a-z][가-힣a-z ]{1,14}\d?)\)/i.exec(after)?.[1] ?? '';
   return tidy([course, ...head, cue.word.replace(/\s/g, '') + tail].join(' ')).slice(0, 60);
@@ -84,7 +99,10 @@ export function phrase(u: Unit, kind: Kind, d: DateToken): string {
 
 /** 목록 줄에서 과목 이름으로 보이는 앞부분 */
 export function rowName(u: Unit): string {
-  const s = u.rest.slice(0, 200).replace(TITLE_NOISE, ' ').split(/[\u0001:|\t(,/]/).map((x) => x.replace(TITLE_NOISE, ' ').trim());
-  const name = s.find((x) => /[가-힣a-z]{2}/i.test(x) && !/^(?:까지|에서|입니다|에\s)/.test(x)) ?? '';
+  const s = u.rest.slice(0, 200).replace(RE_GLUED, HOLE).replace(TITLE_NOISE, ' ').split(/[\u0001:|\t(,/]/).map((x) => x.replace(TITLE_NOISE, ' ').trim());
+  const found = s.find((x) => /[가-힣a-z]{2}/i.test(x) && !/^(?:까지|에서|입니다|에\s)/.test(x)) ?? '';
+  const name = found.replace(/[\s.!?~]+$/, '');
+  // "교수님 출장으로", "연기됩니다."는 과목 이름이 아니다.
+  if (/[.!?]\s/.test(name) || isLeftover(name.replace(/([가-힣]{2})[은는]$/, '$1').split(/\s+/).at(-1)!)) return '';
   return name.length <= 20 && !/다$|요$|수업|시작|\d\s?분|(?:전|후)(?:까지|에)?(?:\s|$)/.test(name) ? tidy(name.replace(/([가-힣]{2})[은는]$/, '$1')) : '';
 }
