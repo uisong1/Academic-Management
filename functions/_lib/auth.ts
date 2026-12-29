@@ -13,7 +13,7 @@ const DUMMY_SALT = '0'.repeat(32);
 const DUMMY_HASH = '0'.repeat(64);
 
 const badRequest = (message: string) => new ApiError(400, 'bad_request', message);
-const signupClosed = () => new ApiError(403, 'signup_closed', '지금은 시험용 주소(@example.com)만 가입할 수 있어요.');
+const signupClosed = () => new ApiError(403, 'signup_closed', '지금은 가입을 받지 않아요. 초대 코드가 있다면 코드와 이메일을 확인해 주세요.');
 const badCredentials = () => new ApiError(401, 'bad_credentials', '이메일 또는 비밀번호가 맞지 않아요.');
 const badRecovery = () => new ApiError(401, 'bad_recovery', '이메일 또는 복구 코드가 맞지 않아요.');
 

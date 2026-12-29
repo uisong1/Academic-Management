@@ -42,7 +42,7 @@ describe('가입', () => {
     expect(await userCount()).toBe(0);
   });
 
-  it('닫혀 있을 때의 거절은 시험 주소만 된다고 알리고, 초대 코드가 맞는지는 드러내지 않는다', async () => {
+  it('닫혀 있을 때의 거절은 모두 같은 안내를 주고, 초대 코드가 맞는지는 드러내지 않는다', async () => {
     const inviteCode = await api.addInvite();
     const bodies = await Promise.all(
       [
@@ -54,7 +54,7 @@ describe('가입', () => {
     );
     expect(new Set(bodies).size).toBe(1);
     expect(JSON.parse(bodies[0]!)).toMatchObject({ error: { code: 'signup_closed' } });
-    expect(bodies[0]).toContain('시험용 주소(@example.com)');
+    expect(JSON.parse(bodies[0]!).error.message).toBe('지금은 가입을 받지 않아요. 초대 코드가 있다면 코드와 이메일을 확인해 주세요.');
   });
 
   it('만료된 코드와 이미 쓴 코드는 403이다', async () => {

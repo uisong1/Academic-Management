@@ -16,6 +16,9 @@ const RE_AFTER_DAY =
 const RATIO_AFTER = /^\s?(?:점|만점|%|배|학점|지점)/;
 const RATIO_AFTER_SMALL = /^\s?(?:정도|이상|이하|미만|이내|가량|분량|수준|쪽|페이지|명|개|문제|문항|장|만큼|[을를이가은는의]?\s?(?:진행|완료|출석|차지|넘))/;
 const RATIO_BEFORE = /(?:점수|득점|평균|총점|만점|전체|진도|상위|평점|[율률])\s?[은는이가의:]?\s?$/;
+// "점수는 3/12(금)까지"처럼 요일이나 "까지"가 붙으면 점수 비율이 아니라 마감일이다.
+const SCORE_BEFORE = /점수\s?[은는이가의:]?\s?$/;
+const DUE_AFTER = /^[\s\u0001]*까지/;
 const NOT_DATE_AFTER = /^\s?(?:점|%|장|절|버전|학점|배|GB|MB|cm|kg|번|쪽|페이지|주차|교시|호|분반|단원|강|문제|개|명)/i;
 const NOT_DATE_BEFORE = /(?:v|ver\.?|버전|평점|학점|ch\.?|chapter|p\.?|pp\.?|문제|연습문제|절|섹션|예제|그림|표)\s?$/i;
 
@@ -120,8 +123,10 @@ export function findDates(withoutTimes: string, today: string): { tokens: DateTo
     const mo = Number(m[1]);
     const d = Number(m[3]);
     const after = rest.slice(m.index + m[0].length, m.index + m[0].length + 14);
-    if (RATIO_AFTER.test(after) || RATIO_BEFORE.test(near(m.index))) return false;
     const hasDay = RE_AFTER_DAY.test(after);
+    const before = near(m.index);
+    const due = SCORE_BEFORE.test(before) && (hasDay || DUE_AFTER.test(after));
+    if (RATIO_AFTER.test(after) || (RATIO_BEFORE.test(before) && !due)) return false;
     if (mo > 12 && mo <= 31 && d >= 1 && d <= 12) {
       // "20/10"처럼 일/월 순서로 보이면 버리지 않고 직접 고르게 한다.
       const t = add(m, null, 0, 0);

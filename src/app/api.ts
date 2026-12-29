@@ -31,7 +31,10 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   try {
     data = text ? JSON.parse(text) : undefined;
   } catch {
-    data = undefined;
+    // 성공 응답인데 읽을 수 없으면 서버가 무엇을 했는지 알 수 없다.
+    if (status >= 200 && status < 300) {
+      throw new ApiFailure(0, 'bad_response', '응답을 제대로 받지 못했어요. 다시 해 주세요.');
+    }
   }
   if (status >= 200 && status < 300) return data as T;
   throw new ApiFailure(

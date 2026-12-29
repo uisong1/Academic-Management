@@ -4,7 +4,7 @@ import { validateCourseName, validateItem, validatePatch } from '../../shared/va
 import { requireUser } from './auth';
 import * as db from './db/schedule';
 import type { Env } from './env';
-import { ApiError, json, noContent, readJson } from './http';
+import { ApiError, json, noContent, readJson, apiHeaders } from './http';
 
 const MAX_IMPORT_ITEMS = 50;
 // 모든 칸을 한도까지 채운 50개가 들어가는 크기.
@@ -116,10 +116,9 @@ export async function importItems(request: Request, env: Env, clock: () => numbe
 export async function calendar(request: Request, env: Env, clock: () => number): Promise<Response> {
   const user = await requireUser(request, env, clock());
   return new Response(toIcs(await db.listItems(env.DB, user.id), clock()), {
-    headers: {
-      'Cache-Control': 'no-store',
+    headers: apiHeaders({
       'Content-Type': 'text/calendar; charset=utf-8',
       'Content-Disposition': 'attachment; filename="schedule.ics"',
-    },
+    }),
   });
 }

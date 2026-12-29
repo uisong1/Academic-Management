@@ -127,3 +127,23 @@ describe('저장할 줄', () => {
     expect(saveError(many.slice(1), '자료구조')).toBeNull();
   });
 });
+
+describe('적다 만 시각', () => {
+  const half = () => ({
+    ...toRow('1', { kind: 'exam', title: '중간고사', date: '2026-10-20', time: null, place: '', scope: '', submitMethod: '', checks: [] }),
+    timeIncomplete: true,
+  });
+
+  it('고치거나 비우기 전까지 저장되지 않는다', () => {
+    expect(rowState(half())).toBe('blocked');
+    expect(rowState({ ...half(), confirmed: true })).toBe('blocked');
+    expect(problemOf(half())).toContain('시각을 끝까지');
+    expect(toInputs([half()], '자료구조')).toEqual([]);
+    expect(rowState(editRow(half(), { title: '중간' }))).toBe('blocked');
+  });
+
+  it('시각을 다시 적거나 비우면 풀린다', () => {
+    expect(rowState(editRow(half(), { dueTime: '15:00' }))).toBe('ready');
+    expect(rowState(editRow(half(), { dueTime: null }))).toBe('ready');
+  });
+});

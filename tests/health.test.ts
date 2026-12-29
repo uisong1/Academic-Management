@@ -1,14 +1,35 @@
 import { describe, expect, it, vi } from 'vitest';
+import { getPlatformProxy } from 'wrangler';
 import { onRequestGet } from '../functions/api/health';
 
-const call = (first: () => Promise<unknown>, SIGNUP_OPEN?: string) =>
-  onRequestGet({ env: { DB: { prepare: () => ({ first }) }, SIGNUP_OPEN } } as never) as Promise<Response>;
+const call = (first: () => Promise<unknown>, SIGNUP_OPEN?: string, seen: string[] = []) =>
+  onRequestGet({ env: { DB: { prepare: (sql: string) => (seen.push(sql), { first }) }, SIGNUP_OPEN } } as never) as Promise<Response>;
 
 describe('GET /api/health', () => {
   it('DB가 답하면 200이고 가입은 기본으로 닫혀 있다', async () => {
     const res = await call(async () => ({ ok: 1 }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, db: true, signupOpen: false });
+  });
+
+  it('실제 테이블을 묻고, 줄이 없어도 200이다', async () => {
+    const seen: string[] = [];
+    const res = await call(async () => null, undefined, seen);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(seen).toEqual(['SELECT 1 FROM imports LIMIT 1']);
+  });
+
+  it('마이그레이션이 빠진 DB는 503이다', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const proxy = await getPlatformProxy<Record<string, unknown>>({ persist: false, remoteBindings: false });
+    try {
+      const res = (await onRequestGet({ env: proxy.env } as never)) as Response;
+      expect(res.status).toBe(503);
+    } finally {
+      await proxy.dispose();
+      log.mockRestore();
+    }
   });
 
   it('DB가 실패하면 503이고 오류 내용을 드러내지 않는다', async () => {

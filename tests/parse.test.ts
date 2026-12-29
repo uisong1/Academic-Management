@@ -7,6 +7,21 @@ const same = (c: Candidate, e: Expected) => c.kind === e.kind && c.date === e.da
 const exact = (c: Candidate, e: Expected) => same(c, e) && c.time === e.time;
 const show = (cs: Candidate[]) => JSON.stringify(cs, null, 1);
 
+describe('점수라는 말 뒤의 마감일', () => {
+  it.each([
+    ['과제 2 점수는 3/12(금)까지 제출한 사람만 인정', '-03-12'],
+    ['과제 자기평가 점수는 10/30까지 제출해 주세요.', '-10-30'],
+    ['과제 평가 점수 10/30(금) 23:59까지 입력', '-10-30'],
+  ])('버리지 않고 보여 준다: %s', (text, day) => {
+    const { items, skipped } = readNotice(text, '2026-10-01');
+    expect(items.some((item) => item.date?.endsWith(day)) || skipped.includes(text), JSON.stringify({ items, skipped })).toBe(true);
+  });
+
+  it('점수 비율은 계속 날짜로 읽지 않는다', () => {
+    expect(readNotice('과제 점수는 30/40, 평가 점수는 8/10 이에요.', '2026-10-01')).toEqual({ items: [], skipped: [] });
+  });
+});
+
 describe('예시 공지', () => {
   it('45개 이상이고 적힌 요일이 달력과 맞는다', () => {
     expect(notices.length).toBeGreaterThanOrEqual(45);

@@ -85,6 +85,7 @@ function ReviewRow({
   onConfirm,
   onRemove,
   onOpen,
+  onHalfTime,
 }: {
   row: ImportRow;
   open: boolean;
@@ -93,6 +94,8 @@ function ReviewRow({
   onConfirm: (confirmed: boolean) => void;
   onRemove: (removed: boolean) => void;
   onOpen: (open: boolean) => void;
+  /** 시각 칸에 적다 만 값이 있는지 */
+  onHalfTime: (half: boolean) => void;
 }) {
   // 한 번 연 칸은 접어도 지우지 않는다. 적다 만 시각은 칸에만 남아 있다.
   const opened = useRef(open);
@@ -160,7 +163,18 @@ function ReviewRow({
       )}
 
       {opened.current && (
-        <div id={fieldsId} className="row-fields" hidden={!open}>
+        <div
+          id={fieldsId}
+          className="row-fields"
+          hidden={!open}
+          // 적다 만 시각은 onChange가 오지 않는다. 칸을 떠날 때 표시하면 화면이 밀려 누르던 버튼을 놓치므로 칠 때 본다.
+          onKeyUp={({ key, target }) => {
+            if (!(target instanceof HTMLInputElement) || target.type !== 'time') return;
+            if (target.validity.badInput) onHalfTime(true);
+            // 방금 지워서 비운 것. 다시 그린 빈 칸을 지나가기만 한 것과 구별한다.
+            else if (key === 'Backspace' || key === 'Delete') onHalfTime(false);
+          }}
+        >
           {row.source && (
             <p>
               <span className="detail-label">원문</span> {row.source}
@@ -183,6 +197,21 @@ function ReviewRow({
             }
             onChange={onEdit}
           />
+          {row.timeIncomplete && (
+            <Button
+              look="text"
+              aria-label={`${title} 시각 비우기`}
+              onClick={(event) => {
+                const time = event.currentTarget.parentElement!.querySelector<HTMLInputElement>('[type=time]')!;
+                // 값이 이미 ''라서, 칸에 남은 숫자는 직접 지운다.
+                time.value = '';
+                time.focus();
+                onEdit({ dueTime: null });
+              }}
+            >
+              시각 비우기
+            </Button>
+          )}
           <div className="actions">
             <Button onClick={() => onOpen(false)}>접기</Button>
             <Button look="text" aria-label={`${title} 빼기`} onClick={() => onRemove(true)}>
@@ -289,15 +318,11 @@ export function PasteImport({
   function save() {
     if (busy) return;
     if (!unsure) {
-      // 적다 만 시각은 값이 비어 있어서, 그냥 두면 "시각 미정"으로 저장된다.
-      const half = [...form.current!.querySelectorAll<HTMLInputElement>('[type=time]')].find((input) => {
-        if (!input.validity.badInput) return false;
-        const id = input.closest<HTMLElement>('[data-row]')?.dataset.row;
-        return rows.some((row) => row.id === id && rowState(row) === 'ready');
-      });
+      // 저장하려던 줄에 적다 만 시각이 있으면, 빼고 저장하지 않고 그 칸으로 보낸다.
+      const half = rows.find((row) => row.timeIncomplete && rowState({ ...row, timeIncomplete: false }) === 'ready');
       if (half) {
-        next.current = `[name="${half.name}"]`;
-        setOpen(half.closest<HTMLElement>('[data-row]')!.dataset.row!, true);
+        next.current = `[name="${half.id}-dueTime"]`;
+        setOpen(half.id, true);
         return setError('시각을 끝까지 적거나 비워 주세요.');
       }
       const problem = saveError(rows, course);
@@ -410,7 +435,7 @@ export function PasteImport({
           <div className="review-head">
             {found > 0 ? (
               <p>
-                <strong>일정 {found}개를 찾았어요.</strong> 저장하기 전에 날짜, 시각, 종류를 원문과 견줘 주세요.
+                <strong>일정 {found}개를 찾았어요.</strong> 저장하기 전에 날짜, 시각, 종류, 장소, 범위, 제출 방법을 원문과 견줘 주세요.
               </p>
             ) : (
               <>
@@ -453,6 +478,11 @@ export function PasteImport({
                     onRemove={(removed) => {
                       next.current = `[data-row="${row.id}"] button`;
                       setRow(row.id, (current) => ({ ...current, removed }));
+                    }}
+                    onHalfTime={(half) => {
+                      if (half !== !!row.timeIncomplete) {
+                        setRow(row.id, (current) => ({ ...current, timeIncomplete: half }));
+                      }
                     }}
                     onOpen={(open) => {
                       if (!open) next.current = `[data-row="${row.id}"] .what`;
@@ -500,7 +530,7 @@ export function PasteImport({
                 <p role="status">
                   {waiting > 0 ? (
                     <>
-                      <strong>확인 안 한 {waiting}개는 저장되지 않아요.</strong>{' '}
+                      <strong>확인 안 한 {waiting}개는 저장되지 않고 사라져요.</strong>{' '}
                     </>
                   ) : null}
                   {left !== null && <span className="hint">무료 {left}번 남음</span>}

@@ -66,12 +66,16 @@ const korean = (date) => {
   return `${y}년 ${m}월 ${d}일(${'일월화수목금토'[new Date(`${date}T00:00:00Z`).getUTCDay()]})`;
 };
 const MARK = `표식${run}`;
+// 보내지 않아야 하는 다른 자리: 뺀 줄과, 일정 줄에서 어느 칸에도 담기지 않는 말.
+const MARK2 = `둘째표식${run}`;
 const NOTICE = [
   `자료구조 안내 ${MARK}`,
   '',
-  `중간고사: ${korean(day(9))} 15:00, 장소 강의실 101, 범위 1~5장`,
+  `중간고사: ${korean(day(9))} 15:00, 장소 강의실 101, 범위 1~5장. 필기구를 챙기세요 ${MARK2}`,
   '',
   `퀴즈 2: ${korean(day(11))} 3시`,
+  '',
+  `시험 범위는 ${korean(day(7))}에 알려드리겠습니다. ${MARK2}`,
 ].join('\n');
 
 const assert = (condition, message) => {
@@ -235,6 +239,7 @@ async function flow() {
     await button(page, '일정 찾기').click();
     await review.getByText('일정 2개를 찾았어요.').waitFor();
     same(await review.locator('.review').count(), 2, '찾은 줄 수');
+    assert((await review.locator('.skipped li').allTextContents()).join().includes(MARK2), '뺀 줄에 둘째 표식이 없어요');
     const exam = await review.locator('.review', { hasText: '중간고사' }).innerText();
     const [, m, d] = day(9).split('-').map(Number);
     assert(exam.includes(`${m}/${d}(`) && exam.includes('15:00') && exam.includes('시험'), `시험 줄: ${exam}`);
@@ -244,7 +249,7 @@ async function flow() {
   await step('확인 필요한 줄은 저장이 막힘', async () => {
     assert((await quiz.innerText()).includes('확인 필요'), '퀴즈 줄에 확인 필요가 없어요');
     await button(review, '1개 저장').waitFor();
-    await review.getByText('확인 안 한 1개는 저장되지 않아요.').waitFor();
+    await review.getByText('확인 안 한 1개는 저장되지 않고 사라져요.').waitFor();
     await button(review, '중간고사 빼기').count().then((n) => same(n, 0, '접힌 줄의 빼기 버튼'));
     await review.locator('.review', { hasText: '중간고사' }).locator('.what').click();
     await button(review, '중간고사 빼기').click();
@@ -268,11 +273,16 @@ async function flow() {
   await step('붙여넣은 원문이 어떤 요청에도 없음', async () => {
     page.context().off('request', record);
     same(sent.filter(({ method, url }) => method === 'POST' && url.endsWith('/api/imports')).length, 1, '가져오기 요청 수');
-    const leaked = sent.filter(({ url, body }) => body.includes(MARK) || decodeURIComponent(url).includes(MARK));
+    const leaked = sent.filter(({ url, body }) =>
+      [MARK, MARK2].some((mark) => body.includes(mark) || decodeURIComponent(url).includes(mark)),
+    );
     same(leaked.length, 0, '표식이 든 요청 수');
     const kept = await page.evaluate(
-      (mark) => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href, history.state]).includes(mark),
-      MARK,
+      (marks) => {
+        const stored = JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href, history.state]);
+        return marks.some((mark) => stored.includes(mark));
+      },
+      [MARK, MARK2],
     );
     assert(!kept, '브라우저 저장소나 주소에 원문이 남았어요');
   });
@@ -417,6 +427,22 @@ async function flow() {
     await page.locator('.row.assignment', { hasText: '키보드 과제' }).waitFor();
   });
 
+  await step('확인 안 한 줄은 저장되지 않음', async () => {
+    const before = (await itemsOf(page)).length;
+    await button(page, '공지 붙여넣기').click();
+    await page.getByLabel('공지 글').fill(`기말고사: ${korean(day(30))} 15:00\n\n퀴즈 3: ${korean(day(32))} 3시`);
+    await page.getByLabel('과목', { exact: true }).fill('자료구조');
+    await button(page, '일정 찾기').click();
+    await review.getByText('확인 안 한 1개는 저장되지 않고 사라져요.').waitFor();
+    await button(review, '1개 저장').click();
+    await closed(page);
+    await page.getByText('확인하지 않은 1개는 저장하지 않았어요.').waitFor();
+    // 이 알림은 직접 닫을 때까지 남는다.
+    await page.locator('.notice').getByRole('button', { name: '닫기' }).click();
+    const titles = (await itemsOf(page)).map(({ title }) => title);
+    same([titles.length, titles.includes('기말고사'), titles.includes('퀴즈 3')], [before + 1, true, false], '[일정 수, 기말고사, 퀴즈 3]');
+  });
+
   const other = await open();
   current = other;
   const hasB = await step('계정 B 가입', () => signUp(other, b, invites[1]));
@@ -436,11 +462,12 @@ async function flow() {
   current = page;
   await step('여섯 번째 가져오기는 403과 안내', async () => {
     const item = { kind: 'assignment', title: '가져온 과제', courseName: '운영체제', dueDate: day(20), dueTime: null, place: '', scope: '', submitMethod: '' };
-    for (let i = 2; i <= 5; i++) {
+    // 앞에서 화면으로 두 번 가져왔다.
+    for (let i = 3; i <= 5; i++) {
       const done = await call(page, 'POST', '/api/imports', { id: randomUUID(), items: [{ ...item, title: `가져온 과제 ${i}` }] });
       same([done.status, done.body.imports?.used], [201, i], `${i}번째 가져오기`);
     }
-    // 화면은 아직 한 번만 쓴 줄 안다.
+    // 화면은 아직 두 번만 쓴 줄 안다.
     await button(page, '공지 붙여넣기').click();
     await page.getByLabel('공지 글').fill(NOTICE);
     await page.getByLabel('과목', { exact: true }).fill('자료구조');

@@ -6,17 +6,21 @@ export class ApiError extends Error {
   }
 }
 
-export function json(data: unknown, status = 200, headers?: HeadersInit): Response {
+/** 모든 API 응답의 헤더. 저장하지 않고, 내용을 보고 형식을 짐작하지 않게 한다. */
+export function apiHeaders(headers?: HeadersInit): Headers {
   const merged = new Headers(headers);
   merged.set('Cache-Control', 'no-store');
-  return Response.json(data, { status, headers: merged });
+  merged.set('X-Content-Type-Options', 'nosniff');
+  return merged;
+}
+
+export function json(data: unknown, status = 200, headers?: HeadersInit): Response {
+  return Response.json(data, { status, headers: apiHeaders(headers) });
 }
 
 /** 본문 없는 204. */
 export function noContent(headers?: HeadersInit): Response {
-  const merged = new Headers(headers);
-  merged.set('Cache-Control', 'no-store');
-  return new Response(null, { status: 204, headers: merged });
+  return new Response(null, { status: 204, headers: apiHeaders(headers) });
 }
 
 /** Content-Length가 없거나 틀려도 한도를 넘는 순간 그만 읽는다. */

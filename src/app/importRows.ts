@@ -18,6 +18,8 @@ export interface ImportRow {
   checks: string[];
   confirmed: boolean;
   removed: boolean;
+  /** 시각을 적다 말았다. 칸의 값은 비어 있어서 화면을 벗어나도 여기에 남긴다. */
+  timeIncomplete?: boolean;
   /** 손으로 넣은 줄이면 보고 적을 원문 */
   source?: string;
 }
@@ -62,6 +64,8 @@ export const blankRow = (id: string, source: string): ImportRow =>
 export const editRow = (target: ImportRow, change: Partial<RowInput>): ImportRow => ({
   ...target,
   input: { ...target.input, ...change },
+  // 시각 값이 바뀌었으면 다시 적었거나 비운 것이다.
+  timeIncomplete: 'dueTime' in change ? false : target.timeIncomplete,
 });
 
 // 어느 칸을 고쳐야 풀리는 까닭인지. 여기 없는 까닭은 모두 날짜에 걸린 것이다.
@@ -88,9 +92,10 @@ export function openChecks({ input, read, checks }: ImportRow): string[] {
 }
 
 /** 확인만으로는 저장할 수 없는 문제 */
-export function problemOf({ input }: ImportRow): string | null {
+export function problemOf({ input, timeIncomplete }: ImportRow): string | null {
   if (!input.kind) return '시험인지 과제인지 골라 주세요.';
   if (!input.dueDate) return '날짜를 골라 주세요.';
+  if (timeIncomplete) return '시각을 끝까지 적거나 비워 주세요.';
   // 과목은 위 칸과 함께 저장할 때 본다.
   const checked = validateItem({ ...input, courseName: input.courseName.trim() || '-' });
   return checked.ok ? null : checked.message;

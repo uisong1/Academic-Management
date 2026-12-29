@@ -39,7 +39,7 @@ export function createSync<T>({
       wanted = true;
       return result;
     } catch (error) {
-      wanted = refreshAfter(error);
+      wanted ||= refreshAfter(error);
       throw error;
     } finally {
       pending--;

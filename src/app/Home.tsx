@@ -317,8 +317,10 @@ export function Home({
       reveal([input]);
       setNotice({ text: '저장했어요.' });
     }
-    // 가져오던 줄이 남아 있으면 이어서 옮겨 적을 수 있게 돌아간다.
-    if (dialog?.name === 'item' && dialog.fromPaste && paste.rows.length > 0) setDialog({ name: 'paste' });
+    // 붙여넣은 글이나 줄이 남아 있으면 이어서 옮겨 적을 수 있게 돌아간다.
+    if (dialog?.name === 'item' && dialog.fromPaste && (paste.text.trim() || paste.rows.length > 0)) {
+      setDialog({ name: 'paste' });
+    }
     else closePaste();
   }
 

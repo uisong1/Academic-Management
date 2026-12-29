@@ -109,6 +109,19 @@ describe('목록 순서 맞추기', () => {
     expect(loads).toHaveLength(0);
   });
 
+  it('A가 성공한 뒤 B가 로그인 끊김으로 실패해도 A 때문에 한 번은 받는다', async () => {
+    const { sync, loads } = setup();
+    const a = deferred();
+    const b = deferred();
+    void sync.change(() => a.promise);
+    const second = sync.change(() => b.promise);
+    a.resolve();
+    await settle();
+    b.reject(new Error('signed out'));
+    await expect(second).rejects.toThrow('signed out');
+    expect(loads).toHaveLength(1);
+  });
+
   it('새로고침을 직접 부르면 실패를 알려 준다', async () => {
     const { sync, loads } = setup();
     const result = sync.reload();
