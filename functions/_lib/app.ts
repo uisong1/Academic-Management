@@ -2,10 +2,14 @@ import { deleteAccount, login, logout, reset, signup } from './auth';
 import type { Env } from './env';
 import * as feed from './feed';
 import { ApiError, json } from './http';
+import * as reminders from './reminders';
 import * as schedule from './schedule';
 
 /** 시각은 epoch ms. 본문을 기다린 뒤의 시각이 필요해서 값 대신 시계를 넘긴다. */
 type Handler = (request: Request, env: Env, clock: () => number, id: string) => Promise<Response>;
+
+/** 쿠키 대신 비밀 값으로 확인하는 예약 실행. 브라우저가 아니라서 Origin이 없다. */
+const CRON_ROUTE = 'POST /api/internal/reminders';
 
 const routes = new Map<string, Handler>([
   ['POST /api/auth/signup', signup],
@@ -29,6 +33,11 @@ const routes = new Map<string, Handler>([
   ['GET /api/feed/:id', feed.readFeed],
   // 주소를 더하기 전에 HEAD로 확인하는 캘린더 앱이 있다.
   ['HEAD /api/feed/:id', feed.readFeed],
+  ['GET /api/reminders', reminders.getReminders],
+  ['PUT /api/reminders', reminders.putReminders],
+  ['POST /api/reminders/subscription', reminders.subscribe],
+  ['DELETE /api/reminders/subscription', reminders.unsubscribe],
+  [CRON_ROUTE, reminders.runReminders],
 ]);
 
 export async function handleApi(
@@ -40,7 +49,8 @@ export async function handleApi(
   try {
     const url = new URL(request.url);
     // 다른 사이트가 쿠키를 실어 보내는 요청을 막는다.
-    if (!['GET', 'HEAD'].includes(request.method) && request.headers.get('Origin') !== url.origin) {
+    const checksOrigin = !['GET', 'HEAD'].includes(request.method) && `${request.method} ${url.pathname}` !== CRON_ROUTE;
+    if (checksOrigin && request.headers.get('Origin') !== url.origin) {
       throw new ApiError(403, 'bad_origin', '허용되지 않은 요청이에요.');
     }
     // 일정과 과목 번호, 구독 파일 이름은 `:id`로 바꿔 찾는다.

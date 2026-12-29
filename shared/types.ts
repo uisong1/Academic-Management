@@ -46,3 +46,19 @@ export interface Me {
   /** 켜 둔 캘린더 구독 주소. 주소 자체는 만들 때만 알려 준다. */
   feed: { createdAt: number } | null;
 }
+
+/** 마감 전 알림의 상태. 푸시 주소 자체는 알려 주지 않는다. */
+export interface Reminders {
+  /** 브라우저가 구독할 때 쓰는 서버의 공개 키 */
+  publicKey: string;
+  /** 지금 실제로 쓰는 값(분). 학기권이 없으면 하루 전만 남는다. */
+  offsets: number[];
+  /** 여러 개를 고를 수 있는지(학기권) */
+  multiple: boolean;
+  /** 이 로그인으로 켜 둔 푸시 주소의 SHA-256(소문자 16진수). 없으면 null */
+  device: string | null;
+  /** 이 계정에서 알림을 켜 둔 기기 수 */
+  devices: number;
+  /** 이 로그인이 끝나는 시각. 알림도 이때 멈춘다. */
+  until: number;
+}

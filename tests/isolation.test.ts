@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestApi } from './helpers/api';
+import { createDevice, fakePushService, vapidKeys } from './helpers/push';
 import { addItem, dump, get, input, newImport, userIdOf } from './helpers/schedule';
 
 let api: Awaited<ReturnType<typeof createTestApi>>;
@@ -168,6 +169,32 @@ describe('캘린더 구독 주소', () => {
   });
 });
 
+describe('알림', () => {
+  it('B는 A의 알림 설정과 구독을 읽거나 바꾸거나 지울 수 없다', async () => {
+    Object.assign(api.env, await vapidKeys());
+    vi.stubGlobal('fetch', fakePushService().fetch);
+    try {
+      await api.grantPass(aId);
+      const { subscription } = await createDevice();
+      expect((await api.call('POST', '/api/reminders/subscription', { cookie: a, body: subscription })).status).toBe(201);
+      expect((await api.call('PUT', '/api/reminders', { cookie: a, body: { offsets: [10080, 180] } })).status).toBe(200);
+      const before = await dump(api, aId);
+      expect([before.push_subscriptions, before.reminder_settings].map((rows) => rows!.length)).toEqual([1, 1]);
+
+      const forged = { userId: aId, user_id: aId, endpoint: subscription.endpoint };
+      expect(await get(api, b, '/api/reminders')).toMatchObject({ offsets: [1440], multiple: false, device: null, devices: 0 });
+      expect((await api.call('PUT', '/api/reminders', { cookie: b, body: { ...forged, offsets: [] } })).status).toBe(200);
+      expect((await api.call('DELETE', '/api/reminders/subscription', { cookie: b, body: forged })).status).toBe(204);
+      const own = (await createDevice()).subscription;
+      expect((await api.call('POST', '/api/reminders/subscription', { cookie: b, body: { ...forged, ...own } })).status).toBe(201);
+      expect((await api.call('DELETE', '/api/reminders/subscription', { cookie: b })).status).toBe(204);
+      expect(await dump(api, aId)).toEqual(before);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 it('로그인 없이는 모든 주소가 401이고 아무것도 바뀌지 않는다', async () => {
   const item = await addItem(api, a, SECRET);
   const before = await dump(api);
@@ -185,6 +212,10 @@ it('로그인 없이는 모든 주소가 401이고 아무것도 바뀌지 않는
     ['GET', '/api/calendar.ics'],
     ['POST', '/api/feed'],
     ['DELETE', '/api/feed'],
+    ['GET', '/api/reminders'],
+    ['PUT', '/api/reminders', { offsets: [1440] }],
+    ['POST', '/api/reminders/subscription', {}],
+    ['DELETE', '/api/reminders/subscription'],
     ['POST', '/api/account/delete', { authKey: 'a'.repeat(64) }],
   ];
   for (const [method, path, body] of addresses) {

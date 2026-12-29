@@ -5,6 +5,8 @@ import { validateCourseName } from '../../shared/validate';
 import { api } from './api';
 import { deriveAuthKey } from './authKey';
 import { CalendarFeed, type FeedActions } from './CalendarFeed';
+import { forgetDevice } from './push';
+import { Reminders } from './Reminders';
 import { Button, ErrorText, Field, Modal, PasswordField, useAction, useInline } from './ui';
 
 /** 로그인이 끊겼으면 다시 로그인한 뒤 이어서 실행한다. */
@@ -130,6 +132,7 @@ function DeleteAccount({
     void run(async () => {
       const authKey = await deriveAuthKey(email, password);
       await authed(() => api('POST', '/api/account/delete', { authKey }));
+      await forgetDevice();
       onDeleted();
     });
   }
@@ -238,6 +241,10 @@ export function Settings({
           )}
         </section>
         <section>
+          <h3>알림</h3>
+          <Reminders authed={authed} checkAccount={checkAccount} />
+        </section>
+        <section>
           <h3>캘린더 파일</h3>
           <p>지금 있는 일정을 휴대폰이나 PC 캘린더에 넣을 수 있어요. 나중에 바꾼 내용은 따라가지 않아요.</p>
           <Button busy={file.busy || hasItems === false} onClick={() => hasItems !== false && download()}>
@@ -260,6 +267,7 @@ export function Settings({
               !feedBusy &&
               logout.run(async () => {
                 await api('POST', '/api/auth/logout');
+                await forgetDevice();
                 onSignedOut();
               })
             }

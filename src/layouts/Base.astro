@@ -34,6 +34,7 @@ const image = new URL('/og.png', Astro.site);
     {jsonLd.map((data) => (
       <script is:inline type="application/ld+json" set:html={JSON.stringify(data).replaceAll('<', '\\u003c')} />
     ))}
+    <slot name="head" />
   </head>
   <body><slot /></body>
 </html>

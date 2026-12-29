@@ -12,6 +12,7 @@ import { MonthCalendar } from './MonthCalendar';
 import { EMPTY_PASTE, afterImport, withoutSaved } from './pasteDraft';
 import { PasteImport } from './PasteImport';
 import { FEED_UNSURE } from './CalendarFeed';
+import { dropStaleDevice } from './push';
 import { Settings, type Authed } from './Settings';
 import { createSync } from './sync';
 import { Button } from './ui';
@@ -204,6 +205,17 @@ export function Home({
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [loaded, refresh]);
+
+  // 알림은 켠 로그인에 묶여 있어서, 다시 로그인했거나 계정을 바꿨으면 꺼져 있다.
+  const checkDevice = useCallback(async () => {
+    if (!(await dropStaleDevice())) return;
+    const text = '로그인이 바뀌어 이 기기의 알림이 꺼졌어요. 설정에서 다시 켤 수 있어요.';
+    // 계정이 바뀌었다는 알림이 떠 있으면 뒤에 잇는다.
+    setNotice((current) => ({ text: current?.stays ? `${current.text} ${text}` : text, stays: true }));
+  }, []);
+  useEffect(() => {
+    if (loaded) void checkDevice();
+  }, [loaded, checkDevice]);
 
   // 눌렀던 줄이 사라졌으면 초점을 화면 제목에 둔다.
   const refocus = () => {
@@ -614,7 +626,10 @@ export function Home({
         <ReloginDialog
           email={email}
           drafting={drafting}
-          onDone={() => finish(true)}
+          onDone={() => {
+            finish(true);
+            void checkDevice();
+          }}
           onClose={() => finish(false)}
         />
       )}

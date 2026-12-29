@@ -1,6 +1,5 @@
 ---
 // 결제를 만들 때 6조를 채운다: 가격, 기간, 자동 갱신 없음, 청약철회와 환불, 판매자(결제 회사) 표시, 만료 뒤 일정 보존.
-// 알림을 만들 때 4조에 알림이 늦거나 안 올 수 있다는 말을 더한다.
 import { MAX_COURSES, MAX_ITEMS } from '../../functions/_lib/db/schedule';
 import { FREE_IMPORTS } from '../../shared/types';
 import { CONTACT_EMAIL, OPERATOR_NAME, SITE_NAME } from '../site';
@@ -33,12 +32,13 @@ const email = CONTACT_EMAIL || '[문의 이메일]';
 <ul>
   <li>공지에서 찾은 날짜는 틀리거나 빠질 수 있어요. 저장하기 전에 원문과 견줘 확인하세요.</li>
   <li>공지가 나중에 바뀌어도 저장한 일정은 저절로 바뀌지 않아요.</li>
+  <li>마감 전 알림은 늦거나 오지 않을 수 있어요. 제출은 직접 확인하세요.</li>
   <li>시험과 과제의 최종 날짜는 학교와 교수자의 공지를 따라야 해요. 이 서비스는 제출이나 응시를 대신하거나 보장하지 않아요.</li>
 </ul>
 
 <h2>5조. 무료로 쓸 수 있는 범위</h2>
 <p>
-  직접 입력, 목록과 달력, 캘린더 파일은 무료예요. 한 계정에 일정 {MAX_ITEMS.toLocaleString('ko-KR')}개, 과목 {MAX_COURSES}개까지 저장할 수 있어요. 공지 붙여넣기로 저장하는 것은 {FREE_IMPORTS}번까지 무료예요.
+  직접 입력, 목록과 달력, 캘린더 파일, 하루 전 알림은 무료예요. 한 계정에 일정 {MAX_ITEMS.toLocaleString('ko-KR')}개, 과목 {MAX_COURSES}개까지 저장할 수 있어요. 공지 붙여넣기로 저장하는 것은 {FREE_IMPORTS}번까지 무료예요.
 </p>
 
 <h2>6조. 유료 상품</h2>

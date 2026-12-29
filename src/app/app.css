@@ -687,6 +687,34 @@ legend {
   position: absolute;
 }
 
+/* 알림 */
+.steps {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.offsets {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.offsets legend {
+  padding: 0;
+  font-weight: 700;
+}
+
+.offsets .check {
+  min-height: 44px;
+  margin: 0;
+  font-weight: 400;
+}
+
+.offsets p {
+  margin: 0.25rem 0 0;
+}
+
 /* 거르기와 보기 */
 .toolbar {
   display: flex;

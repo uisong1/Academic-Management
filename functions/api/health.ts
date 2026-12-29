@@ -7,7 +7,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
   try {
     // 마이그레이션이 빠졌으면 실패하도록 실제 테이블을 묻는다. 줄이 없어도 괜찮다.
     await env.DB.prepare(
-      `SELECT (SELECT 1 FROM imports LIMIT 1), (SELECT 1 FROM passes LIMIT 1), (SELECT 1 FROM calendar_feeds LIMIT 1)`,
+      `SELECT (SELECT 1 FROM imports LIMIT 1), (SELECT 1 FROM passes LIMIT 1), (SELECT 1 FROM calendar_feeds LIMIT 1),
+         (SELECT 1 FROM push_subscriptions LIMIT 1), (SELECT 1 FROM reminder_settings LIMIT 1),
+         (SELECT 1 FROM reminder_log LIMIT 1)`,
     ).first();
     db = true;
   } catch (error) {

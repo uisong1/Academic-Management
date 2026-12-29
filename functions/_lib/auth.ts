@@ -62,12 +62,12 @@ async function countAttempt(env: Env, key: string, limit: number, now: number) {
 const countIp = async (request: Request, env: Env, now: number) =>
   countAttempt(env, await sha256Hex(`ip:${clientNetwork(request)}`), IP_LIMIT, now);
 
-/** 횟수 정리는 실패해도 이미 끝난 일(새 복구 코드 전달 등)을 막지 않는다. */
+/** 뒷정리(시도 횟수, 앞 로그인)는 실패해도 이미 끝난 일(새 복구 코드 전달 등)을 막지 않는다. */
 async function bestEffort(cleanup: () => Promise<void>) {
   try {
     await cleanup();
   } catch (error) {
-    console.error('auth: 횟수 정리 실패', error);
+    console.error('auth: 뒷정리 실패', error);
   }
 }
 
@@ -106,12 +106,28 @@ async function newSession(userId: string, pwHash: string, now: number) {
 const sessionToken = (request: Request) =>
   /(?:^|;\s*)__Host-session=([0-9a-f]{64})(?:;|$)/.exec(request.headers.get('Cookie') ?? '')?.[1];
 
-export async function requireUser(request: Request, env: Env, now: number): Promise<{ id: string; email: string }> {
+/** session은 이 로그인을 가리키는 토큰의 해시 */
+export async function requireUser(
+  request: Request,
+  env: Env,
+  now: number,
+): Promise<{ id: string; email: string; session: string }> {
   const token = sessionToken(request);
-  const user = token ? await db.findSessionUser(env.DB, await sha256Hex(token), now) : null;
-  if (!user) throw new ApiError(401, 'unauthenticated', '로그인이 필요해요.');
-  return user;
+  const session = token && (await sha256Hex(token));
+  const user = session ? await db.findSessionUser(env.DB, session, now) : null;
+  if (!session || !user) throw new ApiError(401, 'unauthenticated', '로그인이 필요해요.');
+  return { ...user, session };
 }
+
+/**
+ * 새 쿠키로 덮어써서 이 브라우저가 더는 쓰지 못하는 앞 로그인을 끝낸다.
+ * 남겨 두면 다른 계정으로 바꾼 기기에 앞 사람의 알림이 계속 간다.
+ */
+const endReplacedSession = (request: Request, env: Env) =>
+  bestEffort(async () => {
+    const token = sessionToken(request);
+    if (token) await db.deleteSession(env.DB, await sha256Hex(token));
+  });
 
 export async function signup(request: Request, env: Env, clock: () => number): Promise<Response> {
   const { body, email, authKey } = await readCredentials(request);
@@ -139,6 +155,7 @@ export async function signup(request: Request, env: Env, clock: () => number): P
     throw error;
   }
   if (invite) await bestEffort(() => db.clearAttempts(env.DB, invite.key));
+  await endReplacedSession(request, env);
 
   return json({ user: { email }, recoveryCode: password.recoveryCode }, 201, session.headers);
 }
@@ -155,6 +172,7 @@ export async function login(request: Request, env: Env, clock: () => number): Pr
   const session = await newSession(user.id, hash, now);
   if (!(await db.insertSession(env.DB, session.row, MAX_SESSIONS))) throw badCredentials();
   await succeeded();
+  await endReplacedSession(request, env);
 
   return json({ user: { email } }, 200, session.headers);
 }
@@ -176,6 +194,7 @@ export async function reset(request: Request, env: Env, clock: () => number): Pr
   await succeeded();
   // 새 비밀번호로 바로 들어갈 수 있게 로그인 실패 횟수도 지운다.
   await bestEffort(async () => db.clearAttempts(env.DB, await emailKey('login', email)));
+  await endReplacedSession(request, env);
 
   return json({ user: { email }, recoveryCode: password.recoveryCode }, 200, session.headers);
 }

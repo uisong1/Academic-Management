@@ -135,6 +135,21 @@ export async function updateItem(
   if (patch.kind === 'exam') sets.push('done = 0');
   else if (patch.done !== undefined) sets.push(`done = ${patch.done ? 1 : 0}`);
 
+  // 마감을 옮기거나 완료를 풀 때만 적는다. 이보다 앞서 보냈어야 할 알림은 보내지 않는다.
+  // SET의 오른쪽 식은 모두 바꾸기 전의 값을 읽는다.
+  const moved: string[] = [];
+  const movedValues: unknown[] = [];
+  for (const [value, column] of [[patch.dueDate, 'due_date'], [patch.dueTime, 'due_time']] as const) {
+    if (value === undefined) continue;
+    moved.push(`${column} IS NOT ?`);
+    movedValues.push(value);
+  }
+  if (patch.kind === 'exam' || patch.done === false) moved.push('done = 1');
+  if (moved.length > 0) {
+    sets.push(`deadline_changed_at = CASE WHEN ${moved.join(' OR ')} THEN ? ELSE deadline_changed_at END`);
+    values.push(...movedValues, now);
+  }
+
   // 종류를 함께 보내지 않은 완료 요청은 지금 과제일 때만 된다.
   const allowed = patch.done && !patch.kind ? "kind = 'assignment'" : '1';
   const statements: D1PreparedStatement[] = [];
@@ -273,11 +288,13 @@ export async function saveImport(
       .bind(userId, added, importId, now),
     db
       .prepare(
-        `UPDATE items SET due_date = json_extract(u.value, '$.dueDate'), due_time = json_extract(u.value, '$.dueTime')
+        `UPDATE items SET due_date = json_extract(u.value, '$.dueDate'), due_time = json_extract(u.value, '$.dueTime'),
+           deadline_changed_at = CASE WHEN due_date IS NOT json_extract(u.value, '$.dueDate')
+             OR due_time IS NOT json_extract(u.value, '$.dueTime') THEN ?4 ELSE deadline_changed_at END
          FROM json_each(?2) AS u
          WHERE items.user_id = ?1 AND items.id = json_extract(u.value, '$.itemId') AND ${fresh}`,
       )
-      .bind(userId, changes, importId),
+      .bind(userId, changes, importId, now),
     db
       .prepare(
         `UPDATE imports SET item_count = -1 - item_count

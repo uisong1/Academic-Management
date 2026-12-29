@@ -3,6 +3,8 @@ import { getPlatformProxy } from 'wrangler';
 import { onRequestGet } from '../functions/api/health';
 import { createTestApi } from './helpers/api';
 
+const TABLES = ['imports', 'passes', 'calendar_feeds', 'push_subscriptions', 'reminder_settings', 'reminder_log'];
+
 const call = (first: () => Promise<unknown>, SIGNUP_OPEN?: string, seen: string[] = []) =>
   onRequestGet({ env: { DB: { prepare: (sql: string) => (seen.push(sql), { first }) }, SIGNUP_OPEN } } as never) as Promise<Response>;
 
@@ -19,7 +21,7 @@ describe('GET /api/health', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
     expect(seen).toHaveLength(1);
-    for (const table of ['imports', 'passes', 'calendar_feeds']) expect(seen[0]).toContain(`FROM ${table} `);
+    for (const table of TABLES) expect(seen[0]).toContain(`FROM ${table} `);
   });
 
   it('마이그레이션이 빠진 DB는 503이다', async () => {
@@ -34,7 +36,7 @@ describe('GET /api/health', () => {
     }
   });
 
-  it.each(['imports', 'passes', 'calendar_feeds'])('%s 표만 빠져도 503이고, 다 있으면 200이다', async (table) => {
+  it.each(TABLES)('%s 표만 빠져도 503이고, 다 있으면 200이다', async (table) => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const api = await createTestApi();
     try {

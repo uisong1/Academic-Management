@@ -117,7 +117,7 @@ export async function deleteSession(db: D1Database, tokenHash: string): Promise<
 }
 
 /**
- * 사용자를 지운다. 세션, 일정, 과목, 가져오기 기록은 외래 키가 함께 지운다.
+ * 사용자를 지운다. 세션, 일정, 과목, 가져오기 기록, 알림 설정과 구독은 외래 키가 함께 지운다.
  * 그 이메일의 시도 횟수(attemptKeys)는 외래 키가 없으므로, 사용자가 없어졌을 때만 함께 지운다.
  * 확인하는 사이에 비밀번호가 바뀌었다면 아무것도 지우지 않고 false.
  */

@@ -499,7 +499,7 @@ describe('탈퇴', () => {
     expect(res.headers.get('Set-Cookie')).toContain('Max-Age=0');
 
     const mine = await dump(api, userId);
-    expect(Object.keys(mine).sort()).toEqual(['calendar_feeds', 'courses', 'imports', 'items', 'passes', 'sessions', 'user_milestones', 'users']);
+    expect(Object.keys(mine).sort()).toEqual(['calendar_feeds', 'courses', 'imports', 'items', 'passes', 'push_subscriptions', 'reminder_settings', 'sessions', 'user_milestones', 'users']);
     expect(Object.values(mine).flat()).toEqual([]);
     expect(await dump(api, otherId)).toEqual(before);
     await expectError(await call('GET', '/api/me'), 401, 'unauthenticated');
