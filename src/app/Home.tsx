@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildAgenda, examClashes } from '../../shared/agenda';
 import { formatDate, kstNow, weekday } from '../../shared/kst';
+import { FREE_IMPORTS } from '../../shared/types';
 import type { Course, ImportItem, ImportUpdate, Item, ItemInput, Kind, Me } from '../../shared/types';
 import { Agenda } from './Agenda';
 import { ApiFailure, api, confirmed, isSignedOut, isUnsure, messageOf } from './api';
@@ -257,7 +258,8 @@ export function Home({
           // 로그인이 끊긴 것만으로는 앞서 보낸 요청이 저장됐는지 알 수 없다.
           if (!isSignedOut(error)) setPaste((current) => ({ ...current, unsure: isUnsure(error) }));
           if (error instanceof ApiFailure && error.code === 'import_limit') {
-            setMe((current) => current && { ...current, imports: { ...current.imports, used: current.imports.limit } });
+            // 화면을 연 뒤에 학기권이 끝났을 수도 있다.
+            setMe((current) => current && { ...current, pass: null, imports: { used: FREE_IMPORTS, limit: FREE_IMPORTS } });
           }
           throw error;
         }
@@ -414,6 +416,27 @@ export function Home({
       setCourses((list) => list && list.filter(({ id }) => id !== course.id));
     });
 
+  const createFeed = () =>
+    change(async () => {
+      const { url } = await authed(async () => {
+        await checkAccount();
+        return confirmed('주소를 만들었는지 확인하지 못했어요. 다시 눌러 주세요.', () =>
+          api<{ url: string }>('POST', '/api/feed'),
+        );
+      });
+      setMe((current) => current && { ...current, feed: { createdAt: Date.now() } });
+      return url;
+    });
+
+  const removeFeed = () =>
+    change(async () => {
+      await authed(async () => {
+        await checkAccount();
+        await confirmed('꺼졌는지 확인하지 못했어요. 끄기를 다시 눌러 주세요.', () => api('DELETE', '/api/feed'));
+      });
+      setMe((current) => current && { ...current, feed: null });
+    });
+
   async function toggle(item: Item) {
     const done = !item.done;
     const saving = toggling.current.has(item.id);
@@ -558,7 +581,7 @@ export function Home({
           courses={courses ?? []}
           today={now.date}
           items={items}
-          left={me && Math.max(0, me.imports.limit - me.imports.used)}
+          left={!me || me.imports.limit === null ? null : Math.max(0, me.imports.limit - me.imports.used)}
           onSave={saveImport}
           onSaveLeft={saveLeft}
           onManual={() => setDialog({ name: 'item', fromPaste: true })}
@@ -568,6 +591,9 @@ export function Home({
       {dialog?.name === 'settings' && (
         <Settings
           email={me?.user.email ?? email}
+          me={me}
+          onCreate={createFeed}
+          onRemove={removeFeed}
           courses={courses}
           loadFailed={!!loadError}
           hasItems={items ? items.length > 0 : undefined}

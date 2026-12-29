@@ -6,11 +6,12 @@ export class ApiError extends Error {
   }
 }
 
-/** 모든 API 응답의 헤더. 저장하지 않고, 내용을 보고 형식을 짐작하지 않게 한다. */
+/** 모든 API 응답의 헤더. 저장하지 않고, 내용을 보고 형식을 짐작하지 않고, 주소를 다른 곳에 알리지 않게 한다. */
 export function apiHeaders(headers?: HeadersInit): Headers {
   const merged = new Headers(headers);
   merged.set('Cache-Control', 'no-store');
   merged.set('X-Content-Type-Options', 'nosniff');
+  merged.set('Referrer-Policy', 'no-referrer');
   return merged;
 }
 

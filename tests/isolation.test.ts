@@ -136,6 +136,38 @@ describe('남의 일정을 캘린더 파일로 바꾸기', () => {
   });
 });
 
+describe('캘린더 구독 주소', () => {
+  const create = async (cookie: string) => {
+    const res = await api.call('POST', '/api/feed', { cookie });
+    expect(res.status).toBe(201);
+    return new URL(((await res.json()) as { url: string }).url).pathname;
+  };
+
+  it('A의 구독에는 B의 일정이 없고, 쿠키를 실어도 주소 주인의 일정만 나온다', async () => {
+    await api.grantPass(aId);
+    await addItem(api, a, SECRET);
+    await addItem(api, b, { title: 'B만의과제', courseName: 'B만의과목' });
+    const path = await create(a);
+    for (const cookie of [undefined, a, b]) {
+      const text = await (await api.call('GET', path, { cookie })).text();
+      expect(text).toContain('A만의비밀과제');
+      expect(text).not.toContain('B만의');
+    }
+  });
+
+  it('B가 만들거나 꺼도 A의 주소는 그대로다', async () => {
+    await api.grantPass(aId);
+    await api.grantPass(bId);
+    const path = await create(a);
+    const before = await dump(api, aId);
+    await create(b);
+    expect((await api.call('DELETE', '/api/feed', { cookie: b, body: { userId: aId } })).status).toBe(204);
+    expect(await dump(api, aId)).toEqual(before);
+    expect((await api.call('GET', path)).status).toBe(200);
+    expect((await get<{ feed: unknown }>(api, b, '/api/me')).feed).toBeNull();
+  });
+});
+
 it('로그인 없이는 모든 주소가 401이고 아무것도 바뀌지 않는다', async () => {
   const item = await addItem(api, a, SECRET);
   const before = await dump(api);
@@ -151,6 +183,8 @@ it('로그인 없이는 모든 주소가 401이고 아무것도 바뀌지 않는
     ['DELETE', `/api/courses/${item.courseId}`],
     ['POST', '/api/imports', newImport()],
     ['GET', '/api/calendar.ics'],
+    ['POST', '/api/feed'],
+    ['DELETE', '/api/feed'],
     ['POST', '/api/account/delete', { authKey: 'a'.repeat(64) }],
   ];
   for (const [method, path, body] of addresses) {

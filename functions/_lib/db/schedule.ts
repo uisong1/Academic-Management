@@ -1,6 +1,7 @@
 // 모든 함수는 세션에서 얻은 userId를 받고, 모든 문장에 user_id 조건을 건다.
 import type { Course, ImportItem, ImportUpdate, Item } from '../../../shared/types';
 import type { ItemPatch } from '../../../shared/validate';
+import { FREE_IMPORT_COUNT_SQL, PASS_ACTIVE_SQL } from './passes';
 
 export const MAX_ITEMS = 1000;
 export const MAX_COURSES = 200;
@@ -195,10 +196,9 @@ export async function deleteEmptyCourse(db: D1Database, userId: string, id: stri
   return result.meta.changes > 0;
 }
 
-const IMPORT_COUNT = 'SELECT COUNT(*) FROM imports WHERE user_id = ?';
-
+/** 무료 한도에서 센 가져오기 횟수 */
 export async function countImports(db: D1Database, userId: string): Promise<number> {
-  return (await db.prepare(IMPORT_COUNT).bind(userId).first<number>('COUNT(*)'))!;
+  return (await db.prepare(FREE_IMPORT_COUNT_SQL('?')).bind(userId).first<number>('COUNT(*)'))!;
 }
 
 // 가져오기는 일정 수만큼 문장을 만들지 않고 JSON 하나를 json_each로 펼친다.
@@ -210,6 +210,7 @@ const NEW_ITEMS = `json_each(?2) WHERE (${field('sourceKey')} IS NULL OR ${field
 
 /**
  * 한도 검사, 횟수 기록, 새 일정 저장, 바뀐 일정의 날짜와 시각 고치기를 한 transaction으로 한다.
+ * 학기권이 있으면(unlimited) 가져오기 횟수 한도만 건너뛴다. 횟수는 그래도 기록한다.
  * saved가 null이면 아무것도 저장하지 않은 것이다(missing이면 바꿀 일정이 내 것에 없고, 아니면 한도).
  * created가 false면 전에 저장한 번호이고, saved는 처음과 같다.
  */
@@ -221,7 +222,7 @@ export async function saveImport(
   updates: ImportUpdate[],
   now: number,
   limit: number,
-): Promise<{ saved: number | null; created: boolean; missing: boolean; used: number }> {
+): Promise<{ saved: number | null; created: boolean; missing: boolean; used: number; unlimited: boolean }> {
   const added = JSON.stringify(
     items.map((item) => ({ ...item, id: crypto.randomUUID(), courseId: crypto.randomUUID() })),
   );
@@ -231,7 +232,7 @@ export async function saveImport(
   // -1에서 실제로 날짜나 시각이 달라지는 일정 수를 뺀 값을 적어 둔다.
   const fresh = 'EXISTS (SELECT 1 FROM imports WHERE user_id = ?1 AND id = ?3 AND item_count < 0)';
 
-  const results = await db.batch<{ saved: number; used: number; owned: number }>([
+  const results = await db.batch<{ saved: number; used: number; owned: number; unlimited: number }>([
     db
       .prepare(
         `INSERT INTO imports (user_id, id, item_count, created_at)
@@ -239,7 +240,7 @@ export async function saveImport(
              ON i.id = json_extract(u.value, '$.itemId') WHERE i.user_id = ?1
              AND (i.due_date IS NOT json_extract(u.value, '$.dueDate')
                OR i.due_time IS NOT json_extract(u.value, '$.dueTime'))), ?5
-         WHERE (SELECT COUNT(*) FROM imports WHERE user_id = ?1) < ?6
+         WHERE (${PASS_ACTIVE_SQL('?1', '?5')} OR (${FREE_IMPORT_COUNT_SQL('?1')}) < ?6)
          AND (SELECT COUNT(*) FROM items WHERE user_id = ?1) + (SELECT COUNT(*) FROM ${NEW_ITEMS}) <= ${MAX_ITEMS}
          AND (SELECT COUNT(*) FROM courses WHERE user_id = ?1)
            + (SELECT COUNT(DISTINCT ${field('courseName')}) FROM ${NEW_ITEMS}
@@ -284,7 +285,9 @@ export async function saveImport(
       .bind(userId, added, importId),
     db.prepare('SELECT item_count AS saved FROM imports WHERE user_id = ? AND id = ?').bind(userId, importId),
     db.prepare(`SELECT (${owned}) AS owned`).bind(userId, changes),
-    db.prepare('SELECT COUNT(*) AS used FROM imports WHERE user_id = ?').bind(userId),
+    db
+      .prepare(`SELECT (${FREE_IMPORT_COUNT_SQL('?1')}) AS used, ${PASS_ACTIVE_SQL('?1', '?2')} AS unlimited`)
+      .bind(userId, now),
   ]);
 
   const saved = results[5]!.results[0]?.saved ?? null;
@@ -293,5 +296,6 @@ export async function saveImport(
     created: results[0]!.meta.changes > 0,
     missing: saved === null && results[6]!.results[0]!.owned < updates.length,
     used: results[7]!.results[0]!.used,
+    unlimited: results[7]!.results[0]!.unlimited === 1,
   };
 }

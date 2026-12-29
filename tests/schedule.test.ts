@@ -302,6 +302,73 @@ describe('가져오기', () => {
   });
 });
 
+describe('학기권이 있을 때의 가져오기', () => {
+  // 가입 때 만든 세션(30일)이 살아 있는 시각이어야 한다.
+  const T = Date.now() + 60_000;
+  const END = T + 60 * MINUTE;
+  const run = (now: number, body: unknown = newImport()) => api.call('POST', '/api/imports', { cookie, body, now });
+  const imports = async (now: number) =>
+    ((await (await api.call('GET', '/api/me', { cookie, now })).json()) as { imports: unknown }).imports;
+
+  it('6번째부터도 저장하고 한도는 null이다', async () => {
+    for (let i = 0; i < 5; i++) await run(T - 1);
+    await api.grantPass(EMAIL, { startsAt: T, endsAt: END });
+    expect(await imports(T)).toEqual({ used: 5, limit: null });
+    for (let i = 0; i < 3; i++) {
+      const res = await run(T + i);
+      expect([res.status, await res.json()]).toEqual([201, { saved: 1, imports: { used: 5, limit: null } }]);
+    }
+    expect([await count('items'), await count('imports')]).toEqual([8, 8]);
+  });
+
+  it('끝나면 기간 밖에 한 가져오기만 센다. 시작 시각은 기간 안, 끝 시각은 밖이다', async () => {
+    await api.grantPass(EMAIL, { startsAt: T, endsAt: END });
+    for (const at of [T - 1, T, END - 1, END]) expect((await run(at)).status).toBe(201);
+    expect(await imports(END)).toEqual({ used: 2, limit: 5 });
+    for (let i = 0; i < 3; i++) expect((await run(END + i)).status).toBe(201);
+    await expectError(await run(END + 10), 403, 'import_limit');
+    expect(await count('imports')).toBe(7);
+  });
+
+  it('환불 전에 한 가져오기는 세지 않고, 환불 뒤에는 한도를 검사한다', async () => {
+    await api.grantPass(EMAIL, { startsAt: T, endsAt: END, revokedAt: T + 10 });
+    for (let i = 0; i < 5; i++) await run(T - 100 + i);
+    // 환불이 기록된 계정은 기간이 남았어도 막힌다.
+    await expectError(await run(T + 20), 403, 'import_limit');
+    expect(await imports(T + 20)).toEqual({ used: 5, limit: 5 });
+    await api.db.prepare('UPDATE imports SET created_at = ? WHERE rowid = 1').bind(T + 5).run();
+    expect(await imports(T + 20)).toEqual({ used: 4, limit: 5 });
+  });
+
+  it('남은 1번에 동시에 와도 이용권이 없으면 하나만 저장한다', async () => {
+    await api.grantPass(EMAIL, { startsAt: T, endsAt: END });
+    for (let i = 0; i < 4; i++) await run(END + i);
+    const results = await Promise.all([run(END + 10), run(END + 10)]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 403]);
+  });
+
+  it('남의 이용권은 내 한도를 풀지 않는다', async () => {
+    await api.signup('b@example.com');
+    await api.grantPass('b@example.com', { startsAt: T, endsAt: END });
+    for (let i = 0; i < 5; i++) await run(T + i);
+    await expectError(await run(T + 10), 403, 'import_limit');
+  });
+
+  it('일정 1000개 한도는 학기권이 있어도 limit_reached다', async () => {
+    const { courseId } = await addItem(api, cookie);
+    await api.grantPass(EMAIL, { startsAt: T, endsAt: END });
+    await api.db
+      .prepare(
+        `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 999)
+         INSERT INTO items (id, user_id, course_id, kind, title, due_date, place, scope, submit_method, created_at)
+         SELECT 'x' || x, ?, ?, 'exam', 't', '2027-01-01', '', '', '', 0 FROM n`,
+      )
+      .bind(await userIdOf(api, EMAIL), courseId)
+      .run();
+    for (let i = 0; i < 6; i++) await expectError(await run(T + i), 409, 'limit_reached');
+  });
+});
+
 describe('캘린더 파일에서 가져오기', () => {
   const key = (c: string) => c.repeat(64);
   const run = (items: unknown[], updates?: unknown[], id: string = crypto.randomUUID()) =>
@@ -432,7 +499,7 @@ describe('탈퇴', () => {
     expect(res.headers.get('Set-Cookie')).toContain('Max-Age=0');
 
     const mine = await dump(api, userId);
-    expect(Object.keys(mine).sort()).toEqual(['courses', 'imports', 'items', 'sessions', 'user_milestones', 'users']);
+    expect(Object.keys(mine).sort()).toEqual(['calendar_feeds', 'courses', 'imports', 'items', 'passes', 'sessions', 'user_milestones', 'users']);
     expect(Object.values(mine).flat()).toEqual([]);
     expect(await dump(api, otherId)).toEqual(before);
     await expectError(await call('GET', '/api/me'), 401, 'unauthenticated');

@@ -1,5 +1,6 @@
 import { deleteAccount, login, logout, reset, signup } from './auth';
 import type { Env } from './env';
+import * as feed from './feed';
 import { ApiError, json } from './http';
 import * as schedule from './schedule';
 
@@ -23,6 +24,9 @@ const routes = new Map<string, Handler>([
   ['DELETE /api/courses/:id', schedule.deleteCourse],
   ['POST /api/imports', schedule.importItems],
   ['GET /api/calendar.ics', schedule.calendar],
+  ['POST /api/feed', feed.createFeed],
+  ['DELETE /api/feed', feed.deleteFeed],
+  ['GET /api/feed/:id', feed.readFeed],
 ]);
 
 export async function handleApi(
@@ -37,8 +41,8 @@ export async function handleApi(
     if (!['GET', 'HEAD'].includes(request.method) && request.headers.get('Origin') !== url.origin) {
       throw new ApiError(403, 'bad_origin', '허용되지 않은 요청이에요.');
     }
-    // 일정과 과목 번호는 `:id`로 바꿔 찾는다.
-    const [, base, id = ''] = /^(\/api\/(?:items|courses))\/([^/]+)$/.exec(url.pathname) ?? [];
+    // 일정과 과목 번호, 구독 파일 이름은 `:id`로 바꿔 찾는다.
+    const [, base, id = ''] = /^(\/api\/(?:items|courses|feed))\/([^/]+)$/.exec(url.pathname) ?? [];
     const handler = routes.get(`${request.method} ${base ? `${base}/:id` : url.pathname}`);
     if (!handler) throw new ApiError(404, 'not_found', '찾을 수 없는 주소예요.');
     return await handler(request, env, clock, id);

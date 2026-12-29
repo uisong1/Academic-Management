@@ -3,6 +3,7 @@ import { getPlatformProxy } from 'wrangler';
 import { handleApi } from '../../functions/_lib/app';
 import { sha256Hex } from '../../functions/_lib/crypto';
 import type { Env } from '../../functions/_lib/env';
+import { PASS_DAYS } from '../../shared/types';
 
 export const ORIGIN = 'https://app.test';
 
@@ -66,7 +67,23 @@ export async function createTestApi() {
     return { cookie: cookieOf(res), recoveryCode, authKey };
   }
 
-  return { env, db, call, addInvite, signup, dispose: () => proxy.dispose() };
+  /** 시험 계정에 학기권 행을 넣는다. who는 사용자 번호나 이메일. */
+  async function grantPass(
+    who: string,
+    { startsAt = Date.now() - 1000, endsAt = startsAt + PASS_DAYS * 86_400_000, revokedAt = null }:
+      { startsAt?: number; endsAt?: number; revokedAt?: number | null } = {},
+  ) {
+    const { meta } = await db
+      .prepare(
+        `INSERT INTO passes (id, user_id, source, starts_at, ends_at, revoked_at, created_at)
+         SELECT ?, id, 'test', ?, ?, ?, ? FROM users WHERE id = ?6 OR email = ?6`,
+      )
+      .bind(crypto.randomUUID(), startsAt, endsAt, revokedAt, startsAt, who)
+      .run();
+    if (!meta.changes) throw new Error(`학기권을 줄 사용자가 없어요: ${who}`);
+  }
+
+  return { env, db, call, addInvite, signup, grantPass, dispose: () => proxy.dispose() };
 }
 
 /** Set-Cookie에서 다음 요청에 실을 `이름=값` 부분만 꺼낸다. */

@@ -35,8 +35,14 @@ export interface Course {
 }
 
 export const FREE_IMPORTS = 5;
+/** 학기권 기간 */
+export const PASS_DAYS = 180;
 
 export interface Me {
   user: { email: string };
-  imports: { used: number; limit: number };
+  /** used는 학기권 기간 밖에 쓴 횟수. 학기권이 있으면 limit은 null(한도 없음) */
+  imports: { used: number; limit: number | null };
+  pass: { endsAt: number } | null;
+  /** 켜 둔 캘린더 구독 주소. 주소 자체는 만들 때만 알려 준다. */
+  feed: { createdAt: number } | null;
 }

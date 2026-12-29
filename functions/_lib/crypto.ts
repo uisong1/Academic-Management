@@ -4,6 +4,10 @@ export const randomBytes = (length: number) => crypto.getRandomValues(new Uint8A
 
 export const toHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
+/** 주소에 그대로 넣을 수 있는 base64(채움 글자 없음) */
+export const toBase64Url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+
 export const fromHex = (hex: string) =>
   Uint8Array.from({ length: hex.length / 2 }, (_, i) => parseInt(hex.slice(i * 2, i * 2 + 2), 16));
 

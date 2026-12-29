@@ -2,6 +2,8 @@ import { toIcs } from '../../shared/ics';
 import { FREE_IMPORTS, type Me } from '../../shared/types';
 import { validateCourseName, validateImportItem, validateImportUpdate, validatePatch } from '../../shared/validate';
 import { requireUser } from './auth';
+import { findFeed } from './db/feeds';
+import { activePass } from './db/passes';
 import * as db from './db/schedule';
 import type { Env } from './env';
 import { ApiError, json, noContent, readJson, apiHeaders } from './http';
@@ -21,11 +23,17 @@ function parsed<T extends { ok: true }>(result: T | { ok: false; message: string
   return result;
 }
 
-const imports = (used: number) => ({ used, limit: FREE_IMPORTS });
+const imports = (used: number, unlimited: boolean) => ({ used, limit: unlimited ? null : FREE_IMPORTS });
 
 export async function me(request: Request, env: Env, clock: () => number): Promise<Response> {
   const user = await requireUser(request, env, clock());
-  const body: Me = { user: { email: user.email }, imports: imports(await db.countImports(env.DB, user.id)) };
+  const pass = await activePass(env.DB, user.id, clock());
+  const body: Me = {
+    user: { email: user.email },
+    imports: imports(await db.countImports(env.DB, user.id), !!pass),
+    pass,
+    feed: await findFeed(env.DB, user.id),
+  };
   return json(body);
 }
 
@@ -111,15 +119,15 @@ export async function importItems(request: Request, env: Env, clock: () => numbe
   if (new Set(updates.map(({ itemId }) => itemId)).size < updates.length) throw badRequest('요청 형식이 올바르지 않아요.');
 
   const result = await db.saveImport(env.DB, user.id, id, items, updates, clock(), FREE_IMPORTS);
-  const { saved, created, used } = result;
+  const { saved, created, used, unlimited } = result;
   if (saved === null) {
     if (result.missing) {
       throw new ApiError(404, 'not_found', '바꾸려는 일정 중에 지워진 것이 있어요. 파일을 다시 골라 주세요.');
     }
-    if (used < FREE_IMPORTS) throw limitReached();
+    if (unlimited || used < FREE_IMPORTS) throw limitReached();
     throw new ApiError(403, 'import_limit', `무료 가져오기 ${FREE_IMPORTS}번을 모두 썼어요. 직접 입력은 계속할 수 있어요.`);
   }
-  return json({ saved, imports: imports(used) }, created ? 201 : 200);
+  return json({ saved, imports: imports(used, unlimited) }, created ? 201 : 200);
 }
 
 export async function calendar(request: Request, env: Env, clock: () => number): Promise<Response> {

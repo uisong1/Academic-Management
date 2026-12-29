@@ -656,6 +656,37 @@ legend {
   overflow-wrap: anywhere;
 }
 
+/* 캘린더 구독 */
+.feed,
+.feed-address,
+.feed [role='group'] {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.feed-address {
+  padding-block: 0.75rem;
+  border-block: 2px solid var(--ink);
+}
+
+.feed-address .field {
+  width: 100%;
+}
+
+.feed a.button {
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+  text-decoration: none;
+}
+
+.feed .error:empty,
+.feed-status:empty {
+  position: absolute;
+}
+
 /* 거르기와 보기 */
 .toolbar {
   display: flex;

@@ -34,7 +34,7 @@ export function PasteImport({
   today: string;
   /** 지금 저장돼 있는 일정. 파일의 일정과 견준다. 아직 받지 못했으면 null */
   items: Item[] | null;
-  /** 남은 무료 가져오기. 아직 모르면 null */
+  /** 남은 무료 가져오기. 아직 모르거나 학기권이라 한도가 없으면 null */
   left: number | null;
   /** 실패하면 던진다. 글과 줄은 그대로 남는다. */
   onSave: (importId: string, items: ImportItem[], updates: ImportUpdate[]) => Promise<void>;

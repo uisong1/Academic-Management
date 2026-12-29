@@ -68,13 +68,21 @@ function event(item: Item, now: number): string[] {
   ];
 }
 
-/** 완료한 과제를 뺀 일정을 iCalendar(RFC 5545) 글로 만든다. */
-export function toIcs(items: Item[], now: number): string {
+/** 구독하는 캘린더 앱에 이름과 새로 읽는 간격을 알린다. */
+const SUBSCRIPTION_HEADERS = [
+  'X-WR-CALNAME:시험과제 달력',
+  'REFRESH-INTERVAL;VALUE=DURATION:PT6H',
+  'X-PUBLISHED-TTL:PT6H',
+];
+
+/** 완료한 과제를 뺀 일정을 iCalendar(RFC 5545) 글로 만든다. subscription이면 구독용 줄을 더한다. */
+export function toIcs(items: Item[], now: number, { subscription = false } = {}): string {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//academic-management//schedule//KO',
     'CALSCALE:GREGORIAN',
+    ...(subscription ? SUBSCRIPTION_HEADERS : []),
     ...items.filter((item) => !item.done).flatMap((item) => event(item, now)),
     'END:VCALENDAR',
   ];

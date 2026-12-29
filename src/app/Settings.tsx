@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import type { SubmitEvent } from 'react';
-import type { Course } from '../../shared/types';
+import type { Course, Me } from '../../shared/types';
 import { validateCourseName } from '../../shared/validate';
 import { api } from './api';
 import { deriveAuthKey } from './authKey';
+import { CalendarFeed, type FeedActions } from './CalendarFeed';
 import { Button, ErrorText, Field, Modal, PasswordField, useAction, useInline } from './ui';
 
 /** 로그인이 끊겼으면 다시 로그인한 뒤 이어서 실행한다. */
@@ -169,21 +170,27 @@ export function Settings({
   checkAccount,
   onRename,
   onDelete,
+  me,
+  onCreate,
+  onRemove,
   onSignedOut,
   onClose,
-}: CourseActions & {
-  email: string;
-  /** 아직 받지 못했으면 null */
-  courses: Course[] | null;
-  loadFailed: boolean;
-  /** 아직 모르면 undefined */
-  hasItems: boolean | undefined;
-  authed: Authed;
-  /** 다른 계정으로 바뀌었으면 던진다. */
-  checkAccount: () => Promise<void>;
-  onSignedOut: (notice?: string) => void;
-  onClose: () => void;
-}) {
+}: CourseActions &
+  FeedActions & {
+    email: string;
+    /** 아직 받지 못했으면 null */
+    me: Me | null;
+    /** 아직 받지 못했으면 null */
+    courses: Course[] | null;
+    loadFailed: boolean;
+    /** 아직 모르면 undefined */
+    hasItems: boolean | undefined;
+    authed: Authed;
+    /** 다른 계정으로 바뀌었으면 던진다. */
+    checkAccount: () => Promise<void>;
+    onSignedOut: (notice?: string) => void;
+    onClose: () => void;
+  }) {
   const file = useAction();
   const logout = useAction();
 
@@ -225,6 +232,10 @@ export function Settings({
           </Button>
           {hasItems === false && <p className="hint">아직 받을 일정이 없어요.</p>}
           <ErrorText>{file.error}</ErrorText>
+        </section>
+        <section>
+          <h3>캘린더 구독</h3>
+          <CalendarFeed pass={me?.pass} feed={me?.feed} onCreate={onCreate} onRemove={onRemove} />
         </section>
         <section>
           <h3>계정</h3>
