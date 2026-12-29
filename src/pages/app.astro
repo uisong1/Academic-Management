@@ -2,6 +2,7 @@
 import App from '../app/App';
 import Base from '../layouts/Base.astro';
 import LegalLinks from '../legal/LegalLinks.astro';
+import { LEGAL_READY } from '../site';
 ---
 <Base title="시험과제 달력" description="시험과 과제 날짜를 급한 순서로 보여 드려요." noindex>
   <!-- 아이폰은 홈 화면에 추가한 앱에서만 알림을 받는다. -->
@@ -10,7 +11,7 @@ import LegalLinks from '../legal/LegalLinks.astro';
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <meta name="apple-mobile-web-app-title" content="시험과제" />
   </Fragment>
-  <App client:only="react" />
+  <App client:only="react" legalReady={LEGAL_READY} />
   <noscript><p>이 화면을 보려면 브라우저에서 자바스크립트를 켜 주세요.</p></noscript>
   <LegalLinks />
 </Base>

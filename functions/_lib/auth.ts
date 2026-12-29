@@ -1,11 +1,18 @@
 import { fromHex, hashRecoveryCode, newRecoveryCode, randomBytes, sha256Hex, timingSafeEqual, toHex } from './crypto';
+import { LEGAL_DATE } from '../../shared/legal';
 import * as db from './db/accounts';
 import type { Env } from './env';
 import { ApiError, clientNetwork, json, noContent, readJson } from './http';
+import { limitRequests } from './limits';
 
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 /** 이보다 적게 남았을 때 앱을 열면 다시 30일로 늘린다. */
 const RENEW_BELOW_SECONDS = 15 * 24 * 60 * 60;
+/**
+ * 처음 로그인한 때부터 이만큼 지나면 늘리지 않는다. 쿠키는 로그인할 때 한 번만, 이 기한으로 보낸다.
+ * 언제 끝나는지는 DB의 expires_at이 정한다. 늘릴 때 쿠키를 다시 보내면, 늦게 도착한 응답이 그 사이에 새로 로그인한 쿠키를 덮을 수 있다.
+ */
+const MAX_LOGIN_SECONDS = 180 * 24 * 60 * 60;
 const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const EMAIL_LIMIT = 10;
 const IP_LIMIT = 30;
@@ -49,20 +56,23 @@ async function newPassword(authKey: string) {
   };
 }
 
-/** 이메일로 세는 횟수의 키. 종류마다 따로 센다. */
-const emailKey = (kind: 'login' | 'reset' | 'signup', email: string) => sha256Hex(`${kind}:${email}`);
+type AttemptKind = 'login' | 'reset' | 'signup';
 
-/** 횟수를 먼저 올리고, 한도를 넘으면 429. */
+/** 이메일로 세는 횟수의 키. 종류마다 따로 센다. */
+const emailKey = (kind: AttemptKind, email: string) => sha256Hex(`${kind}:${email}`);
+
+/** 횟수를 먼저 올리고, 한도를 다 썼으면 올리지 않고 429. */
 async function countAttempt(env: Env, key: string, limit: number, now: number) {
-  const { count, windowStart } = await db.addAttempt(env.DB, key, now, ATTEMPT_WINDOW_MS);
-  if (count > limit) {
+  const attempt = await db.addAttempt(env.DB, key, now, ATTEMPT_WINDOW_MS, limit);
+  if (!attempt) {
     throw new ApiError(429, 'too_many_attempts', '시도가 너무 많아요. 15분 뒤에 다시 해 주세요.');
   }
-  return { key, windowStart };
+  return { key, windowStart: attempt.windowStart };
 }
 
-const countIp = async (request: Request, env: Env, now: number) =>
-  countAttempt(env, await sha256Hex(`ip:${clientNetwork(request)}`), IP_LIMIT, now);
+/** 가입, 로그인, 복구를 따로 센다. 한쪽이 막혀도 다른 쪽은 된다. */
+const countIp = async (request: Request, env: Env, kind: AttemptKind, now: number) =>
+  countAttempt(env, await sha256Hex(`ip:${kind}:${clientNetwork(request)}`), IP_LIMIT, now);
 
 /** 곁일(시도 횟수와 앞 로그인 정리, 로그인 연장)은 실패해도 하던 일(새 복구 코드 전달 등)을 막지 않는다. */
 async function bestEffort(cleanup: () => Promise<void>) {
@@ -79,7 +89,7 @@ async function bestEffort(cleanup: () => Promise<void>) {
  */
 async function limitAttempts(request: Request, env: Env, kind: 'login' | 'reset', email: string, now: number) {
   // IP를 먼저 막아야, 막힌 곳에서 남의 이메일 횟수까지 올리지 못한다.
-  const ip = await countIp(request, env, now);
+  const ip = await countIp(request, env, kind, now);
   const mail = await countAttempt(env, await emailKey(kind, email), EMAIL_LIMIT, now);
   return () =>
     bestEffort(async () => {
@@ -101,15 +111,15 @@ async function newSession(userId: string, pwHash: string, now: number) {
     createdAt: now,
     expiresAt: now + SESSION_SECONDS * 1000,
   };
-  const headers: HeadersInit = { 'Set-Cookie': sessionCookie(token, SESSION_SECONDS) };
+  const headers: HeadersInit = { 'Set-Cookie': sessionCookie(token, MAX_LOGIN_SECONDS) };
   return { row, headers };
 }
 
 const sessionToken = (request: Request) =>
   /(?:^|;\s*)__Host-session=([0-9a-f]{64})(?:;|$)/.exec(request.headers.get('Cookie') ?? '')?.[1];
 
-/** session은 이 로그인을 가리키는 토큰의 해시 */
-export async function requireUser(
+/** 로그인만 확인한다. session은 이 로그인을 가리키는 토큰의 해시 */
+async function findUser(
   request: Request,
   env: Env,
   now: number,
@@ -121,17 +131,22 @@ export async function requireUser(
   return { ...user, session };
 }
 
+/** 로그인을 확인하고 그 계정의 요청 횟수를 센다. */
+export async function requireUser(request: Request, env: Env, now: number) {
+  const user = await findUser(request, env, now);
+  await limitRequests(request.method, env, user.id, now);
+  return user;
+}
+
 /**
- * 곧 끝날 로그인을 같은 토큰으로 늘리고, 늘렸으면 다시 보낼 쿠키를 돌려준다. 알림도 로그인과 함께 이어진다.
+ * 곧 끝날 로그인을 늘린다. 쿠키는 그대로 쓰고, 알림도 로그인과 함께 이어진다.
  * 늘리지 못해도 하던 요청은 그대로 된다.
  */
-export async function renewSession(request: Request, env: Env, session: string, now: number): Promise<HeadersInit | undefined> {
-  let extended = false;
-  await bestEffort(async () => {
-    extended = await db.extendSession(env.DB, session, now, now + RENEW_BELOW_SECONDS * 1000, now + SESSION_SECONDS * 1000);
+export const renewSession = (env: Env, session: string, now: number) =>
+  bestEffort(async () => {
+    const renewBelow = now + RENEW_BELOW_SECONDS * 1000;
+    await db.extendSession(env.DB, session, now, renewBelow, now + SESSION_SECONDS * 1000, MAX_LOGIN_SECONDS * 1000);
   });
-  return extended ? { 'Set-Cookie': sessionCookie(sessionToken(request)!, SESSION_SECONDS) } : undefined;
-}
 
 /**
  * 새 쿠키로 덮어써서 이 브라우저가 더는 쓰지 못하는 앞 로그인을 끝낸다.
@@ -146,16 +161,19 @@ const endReplacedSession = (request: Request, env: Env) =>
 export async function signup(request: Request, env: Env, clock: () => number): Promise<Response> {
   const { body, email, authKey } = await readCredentials(request);
   const now = clock();
-  // 가입은 성공한 것까지 모두 IP 횟수에 남긴다.
-  await countIp(request, env, now);
   const open = env.SIGNUP_OPEN === 'true';
   const inviteCode = typeof body.inviteCode === 'string' ? body.inviteCode.trim() : '';
   // 닫혀 있을 때는 초대받은 시험 계정(@example.com)만 만든다.
   if (!open && (!inviteCode || !email.endsWith('@example.com'))) throw signupClosed();
+  if (open && (body.agreeTerms !== true || body.over14 !== true)) {
+    throw new ApiError(400, 'consent_required', '이용약관 동의와 만 14세 이상 확인에 모두 표시해 주세요.');
+  }
+  // 가입은 성공한 것까지 모두 IP 횟수에 남긴다.
+  await countIp(request, env, 'signup', now);
   const invite = open ? undefined : await countAttempt(env, await emailKey('signup', email), EMAIL_LIMIT, now);
 
   const password = await newPassword(authKey);
-  const user = { id: crypto.randomUUID(), email, createdAt: now, ...password };
+  const user = { id: crypto.randomUUID(), email, createdAt: now, termsDate: LEGAL_DATE, ...password };
   const session = await newSession(user.id, user.hash, now);
   try {
     if (!invite) await db.insertUser(env.DB, user, session.row);
@@ -221,9 +239,9 @@ export async function logout(request: Request, env: Env): Promise<Response> {
   return expireSession();
 }
 
-/** 비밀번호를 다시 확인한다. 같은 비밀 값이므로 로그인과 실패 횟수를 함께 센다. */
+/** 비밀번호를 다시 확인한다. 같은 비밀 값이므로 로그인과 실패 횟수를 함께 센다. 쓰기 횟수로는 막지 않는다. */
 export async function deleteAccount(request: Request, env: Env, clock: () => number): Promise<Response> {
-  const { id, email } = await requireUser(request, env, clock());
+  const { id, email } = await findUser(request, env, clock());
   const authKey = readAuthKey(await readJson(request));
   const succeeded = await limitAttempts(request, env, 'login', email, clock());
 

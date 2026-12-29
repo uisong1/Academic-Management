@@ -546,8 +546,8 @@ describe('탈퇴', () => {
   });
 
   it('IP 횟수도 적용한다', async () => {
-    // 가입 1번에 더해 29번 실패하면 그 IP의 31번째부터 막힌다.
-    for (let i = 0; i < 29; i++) {
+    // 로그인과 함께 세어, 30번 실패하면 그 IP의 31번째부터 막힌다.
+    for (let i = 0; i < 30; i++) {
       await api.call('POST', '/api/auth/login', { body: { email: `u${i}@example.com`, authKey: randomHex() } });
     }
     await expectError(await remove(authKey), 429, 'too_many_attempts');

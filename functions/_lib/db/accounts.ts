@@ -5,6 +5,8 @@ export interface NewUser {
   hash: string;
   recoveryHash: string;
   createdAt: number;
+  /** 동의한 약관의 시행일. 초대 가입에는 남기지 않는다. */
+  termsDate: string;
 }
 
 export interface NewSession {
@@ -15,7 +17,8 @@ export interface NewSession {
   expiresAt: number;
 }
 
-const INSERT_USER = 'INSERT INTO users (id, email, pw_salt, pw_hash, recovery_hash, created_at, is_test)';
+const INSERT_USER =
+  'INSERT INTO users (id, email, pw_salt, pw_hash, recovery_hash, created_at, is_test, agreed_at, terms_date)';
 
 const userValues = (u: NewUser) => [u.id, u.email, u.salt, u.hash, u.recoveryHash, u.createdAt];
 
@@ -27,10 +30,10 @@ const sessionStatement = (db: D1Database, s: NewSession) =>
     )
     .bind(s.tokenHash, s.createdAt, s.expiresAt, s.userId, s.pwHash);
 
-/** 사용자와 첫 세션을 한 transaction으로 만든다. */
+/** 사용자와 첫 세션을 한 transaction으로 만든다. 약관에 동의한 때는 가입한 때다. */
 export async function insertUser(db: D1Database, user: NewUser, session: NewSession): Promise<void> {
   await db.batch([
-    db.prepare(`${INSERT_USER} VALUES (?, ?, ?, ?, ?, ?, 0)`).bind(...userValues(user)),
+    db.prepare(`${INSERT_USER} VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`).bind(...userValues(user), user.createdAt, user.termsDate),
     sessionStatement(db, session),
   ]);
 }
@@ -45,7 +48,7 @@ export async function insertInvitedUser(
   const usable = 'code_hash = ? AND used_at IS NULL AND expires_at > ?';
   const [inserted] = await db.batch([
     db
-      .prepare(`${INSERT_USER} SELECT ?, ?, ?, ?, ?, ?, 1 FROM signup_invites WHERE ${usable}`)
+      .prepare(`${INSERT_USER} SELECT ?, ?, ?, ?, ?, ?, 1, NULL, NULL FROM signup_invites WHERE ${usable}`)
       .bind(...userValues(user), codeHash, user.createdAt),
     db
       .prepare(`UPDATE signup_invites SET used_at = ? WHERE ${usable} AND EXISTS (SELECT 1 FROM users WHERE id = ?)`)
@@ -112,17 +115,24 @@ export function findSessionUser(db: D1Database, tokenHash: string, now: number) 
     .first<{ id: string; email: string }>();
 }
 
-/** 아직 유효하고 renewBelow보다 먼저 끝나는 로그인만 expiresAt까지 늘린다. 한 문장이라 끝났거나 지워진 로그인은 되살아나지 않는다. */
+/**
+ * 아직 유효하고 renewBelow보다 먼저 끝나는 로그인만 expiresAt까지 늘린다. 한 문장이라 끝났거나 지워진 로그인은 되살아나지 않는다.
+ * 처음 로그인한 때(created_at)부터 maxAge를 넘기지 않고, 더 늘릴 것이 없으면 쓰지 않는다.
+ */
 export async function extendSession(
   db: D1Database,
   tokenHash: string,
   now: number,
   renewBelow: number,
   expiresAt: number,
+  maxAge: number,
 ): Promise<boolean> {
   const { meta } = await db
-    .prepare('UPDATE sessions SET expires_at = ?1 WHERE token_hash = ?2 AND expires_at > ?3 AND expires_at < ?4')
-    .bind(expiresAt, tokenHash, now, renewBelow)
+    .prepare(
+      `UPDATE sessions SET expires_at = MIN(?1, created_at + ?5)
+       WHERE token_hash = ?2 AND expires_at > ?3 AND expires_at < ?4 AND expires_at < MIN(?1, created_at + ?5)`,
+    )
+    .bind(expiresAt, tokenHash, now, renewBelow, maxAge)
     .run();
   return meta.changes > 0;
 }
@@ -153,24 +163,25 @@ export async function deleteUser(
   return deleted!.meta.changes > 0;
 }
 
-/** 지난 창을 지우고, 횟수를 원자적으로 1 올린 뒤 올린 값과 그 창의 시작을 돌려준다. */
+/** 지난 창을 지우고, 횟수를 원자적으로 1 올린 뒤 올린 값과 그 창의 시작을 돌려준다. 한도를 다 썼으면 쓰지 않고 null. */
 export async function addAttempt(
   db: D1Database,
   key: string,
   now: number,
   windowMs: number,
-): Promise<{ count: number; windowStart: number }> {
+  limit: number,
+): Promise<{ count: number; windowStart: number } | null> {
   const expired = now - windowMs;
   const [, upserted] = await db.batch<{ count: number; windowStart: number }>([
     db.prepare('DELETE FROM auth_attempts WHERE window_start <= ?').bind(expired),
     db
       .prepare(
         `INSERT INTO auth_attempts (key, count, window_start) VALUES (?, 1, ?)
-         ON CONFLICT (key) DO UPDATE SET count = count + 1 RETURNING count, window_start AS windowStart`,
+         ON CONFLICT (key) DO UPDATE SET count = count + 1 WHERE count < ? RETURNING count, window_start AS windowStart`,
       )
-      .bind(key, now),
+      .bind(key, now, limit),
   ]);
-  return upserted!.results[0]!;
+  return upserted!.results[0] ?? null;
 }
 
 /** 올렸던 그 창에서만 뺀다. 창이 새로 시작됐다면 남의 횟수를 빼지 않는다. */

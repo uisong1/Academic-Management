@@ -3,7 +3,7 @@ import { getPlatformProxy } from 'wrangler';
 import { onRequestGet } from '../functions/api/health';
 import { createTestApi } from './helpers/api';
 
-const TABLES = ['imports', 'passes', 'calendar_feeds', 'push_subscriptions', 'reminder_settings', 'reminder_log'];
+const TABLES = ['imports', 'passes', 'calendar_feeds', 'push_subscriptions', 'reminder_settings', 'reminder_log', 'write_counts'];
 
 const call = (first: () => Promise<unknown>, SIGNUP_OPEN?: string, seen: string[] = []) =>
   onRequestGet({ env: { DB: { prepare: (sql: string) => (seen.push(sql), { first }) }, SIGNUP_OPEN } } as never) as Promise<Response>;
@@ -44,6 +44,18 @@ describe('GET /api/health', () => {
       expect(await status()).toBe(200);
       await api.db.prepare(`DROP TABLE ${table}`).run();
       expect(await status()).toBe(503);
+    } finally {
+      await api.dispose();
+      log.mockRestore();
+    }
+  });
+
+  it('users에 동의 칸이 없으면 503이다', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const api = await createTestApi();
+    try {
+      await api.db.prepare('ALTER TABLE users DROP COLUMN agreed_at').run();
+      expect(((await onRequestGet({ env: api.env } as never)) as Response).status).toBe(503);
     } finally {
       await api.dispose();
       log.mockRestore();

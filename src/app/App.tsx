@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Me } from '../../shared/types';
 import { api, isSignedOut, messageOf } from './api';
 import { AuthScreen } from './AuthScreen';
+import { ErrorBoundary } from './ErrorScreen';
 import { Home } from './Home';
 import { RecoveryCode } from './RecoveryCode';
 import { Button } from './ui';
@@ -14,7 +15,16 @@ type Screen =
   | { name: 'recovery'; code: string }
   | { name: 'home'; email: string; notice?: string };
 
-export default function App() {
+/** legalReady: 처리방침과 약관 화면이 있는지 */
+export default function App({ legalReady }: { legalReady: boolean }) {
+  return (
+    <ErrorBoundary>
+      <Screens legalReady={legalReady} />
+    </ErrorBoundary>
+  );
+}
+
+function Screens({ legalReady }: { legalReady: boolean }) {
   const [screen, setScreen] = useState<Screen>({ name: 'loading' });
 
   const start = useCallback(async () => {
@@ -46,6 +56,7 @@ export default function App() {
       return (
         <AuthScreen
           notice={screen.notice}
+          legalReady={legalReady}
           onSignedIn={(code) => (code ? setScreen({ name: 'recovery', code }) : void start())}
         />
       );

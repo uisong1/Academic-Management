@@ -1,7 +1,7 @@
 const MAX_BODY_BYTES = 64 * 1024;
 
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) {
+  constructor(readonly status: number, readonly code: string, message: string, readonly headers?: HeadersInit) {
     super(message);
   }
 }

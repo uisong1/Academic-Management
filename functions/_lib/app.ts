@@ -60,7 +60,7 @@ export async function handleApi(
     return await handler(request, env, clock, id);
   } catch (error) {
     if (error instanceof ApiError) {
-      return json({ error: { code: error.code, message: error.message } }, error.status);
+      return json({ error: { code: error.code, message: error.message } }, error.status, error.headers);
     }
     console.error('api: 처리 실패', error);
     return json({ error: { code: 'internal', message: '문제가 생겼어요. 잠시 뒤에 다시 시도해 주세요.' } }, 500);

@@ -115,6 +115,9 @@ const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(base).hostname);
 const proxy = !local && (process.env.HTTPS_PROXY ?? process.env.https_proxy);
 const browser = await chromium.launch(proxy ? { proxy: { server: proxy } } : {});
 
+/** 콘텐츠 보안 정책(CSP)이 막은 것. 마지막 단계에서 하나도 없는지 본다. */
+const violations = [];
+
 async function open(options = {}) {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 800 },
@@ -123,6 +126,9 @@ async function open(options = {}) {
     ...options,
   });
   context.setDefaultTimeout(STEP_MS);
+  context.on('console', (message) => {
+    if (/Content Security Policy/i.test(message.text())) violations.push(`${message.page()?.url()} ${message.text()}`);
+  });
   const page = await context.newPage();
   await page.goto(`${base}/app/`);
   return page;
@@ -333,7 +339,47 @@ async function fileSteps(page) {
   });
 }
 
+/** 모든 종류의 화면을 열어 보고, 끼워 넣은 스크립트가 막히는지 본다. */
+async function siteSteps() {
+  const page = await open();
+  current = page;
+  await step('첫 화면 체험, 글, 없는 주소가 열리고 끼워 넣은 스크립트는 실행되지 않음', async () => {
+    const sitemap = await (await page.request.get(`${base}/sitemap-0.xml`)).text();
+    const paths = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, url]) => new URL(url).pathname);
+    assert(paths.length >= 3, `사이트맵의 주소 ${paths.length}개`);
+    for (const each of [...paths, '/none/', '/app/']) {
+      const response = await page.goto(base + each);
+      same(response.status(), each === '/none/' ? 404 : 200, `${each} 응답`);
+      const header = response.headers()['content-security-policy'] ?? '';
+      assert(header.includes("frame-ancestors 'none'"), `${each}에 CSP 헤더가 없어요`);
+      const policy = await page.locator('meta[http-equiv="content-security-policy" i]').getAttribute('content');
+      assert(policy.includes("script-src 'self'") && !policy.includes('unsafe'), `${each}의 CSP: ${policy}`);
+      await page.locator('h1').first().waitFor();
+    }
+    await page.goto(`${base}/`);
+    await page.locator('#demo-text').fill(`기말고사: ${korean(day(9))} 15:00`);
+    await page.locator('#demo-result .found-title', { hasText: '기말고사' }).waitFor();
+    same(violations, [], 'CSP 위반');
+
+    const ran = await page.evaluate(async () => {
+      const script = document.createElement('script');
+      script.textContent = 'window.injected = true';
+      document.body.append(script);
+      const box = document.createElement('div');
+      box.innerHTML = '<img src="/none.png" onerror="window.injected = true">';
+      document.body.append(box);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return window.injected === true;
+    });
+    assert(!ran, '끼워 넣은 스크립트가 실행됐어요');
+    assert(violations.length >= 2, 'CSP가 막은 기록이 없어요');
+    violations.length = 0;
+  });
+  await page.context().close();
+}
+
 async function flow() {
+  await siteSteps();
   const page = await open();
   current = page;
   if (!(await step('계정 A 가입과 복구 코드', () => signUp(page, a, invites[0])))) return;
@@ -441,6 +487,16 @@ async function flow() {
     await page.reload();
     await page.locator('.next-title', { hasText: '중간고사' }).waitFor();
     same(await page.locator('.row').count(), 2, '새로고침 뒤 줄');
+  });
+
+  await step('그리다가 오류가 나면 안내가 보이고, 다시 열면 돌아옴', async () => {
+    const broken = (route) => route.fulfill({ json: { items: [{ id: 'x', kind: 'exam' }] } });
+    await page.route('**/api/items', broken);
+    await page.reload();
+    await page.getByRole('heading', { name: '문제가 생겼어요' }).waitFor();
+    await page.unroute('**/api/items', broken);
+    await button(page, '다시 열기').click();
+    await page.locator('.next-title', { hasText: '중간고사' }).waitFor();
   });
 
   const texts = async (each) => [
@@ -699,6 +755,8 @@ async function flow() {
     a.deleted = true;
     if (hasB) same((await call(other, 'GET', '/api/me')).body.user?.email, b.email, 'A가 탈퇴한 뒤 B');
   });
+
+  await step('흐름 전체에서 CSP가 막은 것이 없음', async () => same(violations, [], 'CSP 위반'));
 }
 
 try {

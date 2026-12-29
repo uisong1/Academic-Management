@@ -34,7 +34,8 @@ export async function me(request: Request, env: Env, clock: () => number): Promi
     pass,
     feed: await findFeed(env.DB, user.id),
   };
-  return json(body, 200, await renewSession(request, env, user.session, clock()));
+  await renewSession(env, user.session, clock());
+  return json(body);
 }
 
 export async function listItems(request: Request, env: Env, clock: () => number): Promise<Response> {

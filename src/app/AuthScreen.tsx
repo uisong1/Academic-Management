@@ -38,9 +38,12 @@ function useSignupOpen(wanted: boolean) {
 
 export function AuthScreen({
   notice,
+  legalReady,
   onSignedIn,
 }: {
   notice?: string;
+  /** 처리방침과 약관 화면이 있는지. 없으면 링크를 보이지 않는다. */
+  legalReady: boolean;
   /** 가입과 복구 뒤에는 한 번만 볼 수 있는 복구 코드가 함께 온다. */
   onSignedIn: (recoveryCode?: string) => void;
 }) {
@@ -49,8 +52,12 @@ export function AuthScreen({
   const [password, setPassword] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
   const [inviteCode, setInviteCode] = useState('');
+  const [agreeTerms, setAgreeTerms] = useState(false);
+  const [over14, setOver14] = useState(false);
   const { busy, error, setError, run } = useAction();
   const signupOpen = useSignupOpen(mode === 'signup');
+  // 열렸는지 확인하지 못했을 때도 보인다. 열려 있으면 서버가 두 확인을 요구한다.
+  const consents = mode === 'signup' && (signupOpen === true || signupOpen === null);
   const heading = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
 
@@ -58,6 +65,8 @@ export function AuthScreen({
     if (busy) return;
     setMode(next);
     setPassword('');
+    setAgreeTerms(false);
+    setOver14(false);
     setError('');
     heading.current?.focus();
   }
@@ -78,6 +87,10 @@ export function AuthScreen({
     if (mode === 'signup' && signupOpen === false && !inviteCode.trim()) {
       return reject('inviteCode', '초대 코드를 넣어 주세요.');
     }
+    if (mode === 'signup' && signupOpen) {
+      if (!agreeTerms) return reject('agreeTerms', '이용약관에 동의해야 가입할 수 있어요.');
+      if (!over14) return reject('over14', '만 14세 이상이어야 가입할 수 있어요.');
+    }
 
     void run(async () => {
       if (mode === 'login') {
@@ -89,7 +102,7 @@ export function AuthScreen({
         const result = await api<{ recoveryCode: string }>(
           'POST',
           `/api/auth/${mode}`,
-          mode === 'signup' ? { email, authKey, inviteCode } : { email, authKey, recoveryCode },
+          mode === 'signup' ? { email, authKey, inviteCode, agreeTerms, over14 } : { email, authKey, recoveryCode },
         );
         onSignedIn(result.recoveryCode);
       } catch (failure) {
@@ -162,6 +175,38 @@ export function AuthScreen({
           value={password}
           onChange={(event) => setPassword(event.target.value)}
         />
+        {mode === 'signup' && (
+          <p className="hint">
+            비밀번호는 메일로 찾을 수 없어요. 가입하면 보여 드리는 복구 코드를 꼭 적어 두세요. 비밀번호를 잃으면 그 코드가 필요해요.
+          </p>
+        )}
+        {consents && (
+          <div className="consents">
+            <label className="check">
+              <input
+                type="checkbox"
+                name="agreeTerms"
+                checked={agreeTerms}
+                onChange={(event) => setAgreeTerms(event.target.checked)}
+              />
+              이용약관에 동의해요
+            </label>
+            <label className="check">
+              <input type="checkbox" name="over14" checked={over14} onChange={(event) => setOver14(event.target.checked)} />
+              만 14세 이상이에요
+            </label>
+            {legalReady && (
+              <p>
+                <a href="/terms/" target="_blank" rel="noopener">
+                  이용약관 보기<span className="visually-hidden">(새 창)</span>
+                </a>
+                <a href="/privacy/" target="_blank" rel="noopener">
+                  개인정보처리방침 보기<span className="visually-hidden">(새 창)</span>
+                </a>
+              </p>
+            )}
+          </div>
+        )}
         <ErrorText>{error}</ErrorText>
         <button type="submit" className="button primary wide" aria-disabled={busy || undefined}>
           {busy ? text.busy : text.submit}

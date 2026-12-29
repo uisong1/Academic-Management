@@ -1,3 +1,4 @@
+import { LEGAL_DATE } from '../shared/legal';
 import wrangler from '../wrangler.toml?raw';
 
 export const SITE_NAME = '시험과제 달력';
@@ -18,8 +19,8 @@ export const NAVER_VERIFICATION = '';
  */
 export const OPERATOR_NAME = '';
 export const CONTACT_EMAIL = '';
-/** 시행일, YYYY-MM-DD */
-export const LEGAL_DATE = '';
+/** 시행일은 서버도 쓰므로 shared/legal.ts에서 고친다. */
+export { LEGAL_DATE };
 
 export const LEGAL_READY = Boolean(OPERATOR_NAME && CONTACT_EMAIL && LEGAL_DATE);
 /** 초안을 내 컴퓨터에서만 볼 때: LEGAL_PREVIEW=1 npm run build */

@@ -143,7 +143,7 @@ export function Reminders({ authed, checkAccount }: { authed: Authed; checkAccou
     return on ? (
       <>
         <p>
-          <strong>이 기기의 알림이 켜져 있어요.</strong> 2주에 한 번은 앱을 열어 주세요. 오래 열지 않으면 {formatDate(kstNow(until).date)}에 로그인이 끝나고 알림도 멈춰요.
+          <strong>이 기기의 알림이 켜져 있어요.</strong> 2주에 한 번은 앱을 열어 주세요. 오래 열지 않으면 {formatDate(kstNow(until).date)}에 로그인이 끝나고 알림도 멈춰요. 로그인한 지 180일이 되면 다시 로그인하고 알림을 켜야 해요.
         </p>
         <Button busy={busy} onClick={disable}>
           {busy ? '끄는 중' : '알림 끄기'}
