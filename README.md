@@ -1,7 +1,7 @@
 # 학업관리 웹 서비스
 
 - 배포 주소: https://academic-management.pages.dev
-- main에 push하면 Cloudflare Pages가 `npm run build`를 실행하고 `dist`를 배포합니다. 미리보기 배포는 꺼져 있습니다.
+- Cloudflare Pages가 main을 받아 `npm run build`를 실행하고 `dist`를 배포합니다. 지금은 push만으로 시작되지 않으니 `PROGRESS.md`의 배포 순서를 따르세요. 미리보기 배포는 꺼져 있습니다.
 
 작업을 시작하기 전에 `PROGRESS.md`를 읽고, 끝나면 갱신합니다. 결정은 `DECISIONS.md`, 사용자가 할 일은 `HUMAN_TODO.md`에 적습니다.
 

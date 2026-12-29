@@ -6,17 +6,19 @@
 
 - 배포 기반: 완료. https://academic-management.pages.dev 열림. push 자동 배포만 안 됨(HUMAN_TODO.md 5번)
 - 기획(SPEC.md, features.json): 작성됨
-- 제품 기능: 시작 전
+- 제품 기능: 첫 버전(로그인, 시험과 과제, 급한 순서, 달력, 공지 붙여넣기, `.ics` 받기) 완성
 - 공개 가입: 닫힘. 운영자 이름과 문의 이메일이 필요함
 
 ## 다음 작업이 알아야 할 것
 
-- 테이블은 아직 없습니다. SPEC.md를 보고 `migrations/0001_...sql`부터 만듭니다.
-- 로그인은 방식만 정했습니다. DECISIONS.md 3번과 4번을 먼저 읽으세요.
-- 랜딩 페이지를 올릴 때 첫 화면의 `noindex`를 빼야 합니다.
+- 실제 DB에 `0001`, `0002`를 적용했습니다. 적용 기록은 DB의 `d1_migrations` 표에 있습니다.
+- 코드 구조: 화면 `src/app/`, 서버 `functions/_lib/`(SQL은 `db/`에만), 함께 쓰는 계산과 공지 읽기 `shared/`.
+- 공개 가입 전에 할 보안 작업은 DECISIONS.md 18번에 있습니다.
+- 랜딩 페이지를 올릴 때 첫 화면의 `noindex`를 빼고, `astro.config.mjs`에서 사이트맵을 다시 켜야 합니다.
 
 ### 배포하는 법 (자동 배포가 켜지기 전까지)
 
+0. 새 `migrations/` 파일이 있으면 **배포 전에** 실제 D1에 적용하고 `d1_migrations`에 파일 이름을 적습니다. 순서를 바꾸면 로그인과 일정이 500 오류가 납니다.
 1. 테스트, 타입 검사, 빌드를 통과시키고 main에 push합니다.
 2. 1분쯤 뒤 Cloudflare에서 `academic-management`의 배포 목록을 봅니다. 새 커밋의 배포가 이미 있으면 자동 배포가 켜진 것이니 3번은 하지 않습니다.
 3. 없으면 Cloudflare 커넥터의 `execute`로 `POST /accounts/{accountId}/pages/projects/academic-management/deployments`를 부릅니다. 본문은 `FormData`이고 `branch`는 `main`입니다.
