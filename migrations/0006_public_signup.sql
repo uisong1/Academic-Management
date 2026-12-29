@@ -5,11 +5,14 @@
 ALTER TABLE users ADD COLUMN agreed_at INTEGER;
 ALTER TABLE users ADD COLUMN terms_date TEXT;
 
--- 10분마다 계정에 한 줄. 그 10분에 저장, 수정, 삭제를 요청한 횟수.
--- window_start가 기본 키의 앞이라 지난 줄을 표 전체를 읽지 않고 지우고, 색인이 따로 없어 한 번 셀 때 한 줄만 쓴다.
+-- 날(UTC, D1의 하루 한도가 새로 시작하는 때)마다 계정에 한 줄. 저장, 수정, 삭제를 요청한 횟수.
+-- count는 window_start에 시작한 10분, total은 그날 전체다. day가 기본 키의 앞이라 지난 줄을 표 전체를 읽지 않고 지우고,
+-- 색인이 따로 없어 한 번 셀 때 한 줄만 쓴다.
 CREATE TABLE write_counts (
-  window_start INTEGER NOT NULL,
+  day INTEGER NOT NULL,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  window_start INTEGER NOT NULL,
   count INTEGER NOT NULL,
-  PRIMARY KEY (window_start, user_id)
+  total INTEGER NOT NULL,
+  PRIMARY KEY (day, user_id)
 ) WITHOUT ROWID;

@@ -9,8 +9,10 @@ vi.setConfig({ testTimeout: 60_000 });
 const MINUTE = 60_000;
 const WRITES = 120;
 const READS = 120;
-// 창이 막 시작하는 때. 쓰기는 시계의 10분, 읽기는 1분에 맞춰 센다.
-const NOW = Math.ceil(Date.now() / (10 * MINUTE)) * 10 * MINUTE;
+const DAY = 24 * 60 * MINUTE;
+const DAY_WRITES = 600;
+// 날(UTC), 10분, 1분 창이 모두 막 시작하는 때
+const NOW = Math.ceil(Date.now() / DAY) * DAY;
 
 let api: Awaited<ReturnType<typeof createTestApi>>;
 let a: string;
@@ -23,10 +25,11 @@ beforeEach(async () => {
 afterEach(async () => { await api.dispose(); });
 
 const counters = async () =>
-  (await api.db.prepare('SELECT * FROM write_counts ORDER BY window_start').all()).results as
+  (await api.db.prepare('SELECT user_id, count, window_start FROM write_counts ORDER BY day').all()).results as
     { user_id: string; count: number; window_start: number }[];
-const setCount = (count: number, windowStart = NOW, userId = aId) =>
-  api.db.prepare('INSERT OR REPLACE INTO write_counts (user_id, count, window_start) VALUES (?, ?, ?)').bind(userId, count, windowStart).run();
+const setCount = (count: number, windowStart = NOW, userId = aId, total = count) =>
+  api.db.prepare('INSERT OR REPLACE INTO write_counts (day, user_id, window_start, count, total) VALUES (?, ?, ?, ?, ?)')
+    .bind(windowStart - (windowStart % DAY), userId, windowStart, count, total).run();
 const add = (cookie: string, now = NOW, title = '과제') =>
   api.call('POST', '/api/items', { cookie, now, body: input({ title }) });
 const itemCount = async () => (await api.db.prepare('SELECT COUNT(*) AS n FROM items').first<{ n: number }>())!.n;
@@ -92,6 +95,7 @@ describe('쓰기 횟수 제한', () => {
   it('막힌 한도 문장은 D1에 한 줄도 쓰지 않는다', async () => {
     const { addWrite } = await import('../functions/_lib/db/limits');
     await setCount(WRITES);
+    const limits = { day: NOW, dayLimit: DAY_WRITES, windowStart: NOW, windowLimit: WRITES };
     const written: number[] = [];
     const real = api.db;
     const db = {
@@ -103,12 +107,14 @@ describe('쓰기 횟수 제한', () => {
         } };
       },
     } as unknown as typeof real;
-    expect(await addWrite(db, aId, NOW, WRITES)).toBe(false);
-    expect(written).toEqual([0]);
+    expect(await addWrite(db, aId, limits)).toBe('window');
+    await setCount(5, NOW, aId, DAY_WRITES);
+    expect(await addWrite(db, aId, limits)).toBe('day');
+    expect(written).toEqual([0, 0]);
     // 세는 중에는 한 줄만 쓴다.
     await setCount(5);
-    expect(await addWrite(db, aId, NOW, WRITES)).toBe(true);
-    expect(written).toEqual([0, 1]);
+    expect(await addWrite(db, aId, limits)).toBeNull();
+    expect(written).toEqual([0, 0, 1]);
   });
 
   it('동시에 보내도 한도를 넘지 않는다', async () => {
@@ -117,6 +123,16 @@ describe('쓰기 횟수 제한', () => {
     expect(results.filter(({ status }) => status === 201)).toHaveLength(5);
     expect(results.filter(({ status }) => status === 429)).toHaveLength(25);
     expect(await itemCount()).toBe(5);
+  });
+
+  it('하루 600번까지 되고, 넘으면 10분이 지나도 막히며, 날이 바뀌면 풀린다', async () => {
+    await setCount(3, NOW, aId, DAY_WRITES - 1);
+    expect((await add(a, NOW + 10 * MINUTE)).status).toBe(201);
+    const blocked = await add(a, NOW + 20 * MINUTE);
+    expect([blocked.status, blocked.headers.get('Retry-After')]).toEqual([429, String((DAY - 20 * MINUTE) / 1000)]);
+    expect((await errorOf(blocked)).message).toBe('하루에 바꿀 수 있는 횟수를 다 썼어요. 오전 9시가 지나면 다시 할 수 있어요.');
+    expect((await add(a, NOW + DAY)).status).toBe(201);
+    expect(await counters()).toEqual([{ user_id: aId, count: 1, window_start: NOW + DAY }]);
   });
 
   it('다른 계정에는 영향이 없다', async () => {
@@ -145,18 +161,18 @@ describe('쓰기 횟수 제한', () => {
     expect((await counters()).map(({ user_id }) => user_id)).toEqual([aId]);
   });
 
-  it('새로 세기 시작할 때 지난 횟수를 지우고, 그 문장은 색인을 쓴다', async () => {
+  it('날이 바뀌고 처음 셀 때 지난 횟수를 지우고, 그 문장은 색인을 쓴다', async () => {
     const b = (await api.signup('b@example.com')).cookie;
     await setCount(7);
     const seen = spyDb();
-    expect((await add(b, NOW + 10 * MINUTE)).status).toBe(201);
+    expect((await add(b, NOW + DAY)).status).toBe(201);
     expect((await counters()).map(({ count }) => count)).toEqual([1]);
     const cleanup = () => seen.filter((sql) => /^DELETE FROM write_counts/.test(sql));
     expect(cleanup()).toHaveLength(1);
     const { results } = await api.db.prepare(`EXPLAIN QUERY PLAN ${cleanup()[0]}`).bind(NOW).all<{ detail: string }>();
     expect((results as { detail: string }[]).map(({ detail }) => detail).join()).toMatch(/SEARCH write_counts USING PRIMARY KEY/);
     // 세는 중에는 다시 지우지 않는다.
-    await add(b, NOW + 10 * MINUTE + 1);
+    await add(b, NOW + DAY + 10 * MINUTE);
     expect(cleanup()).toHaveLength(1);
   });
 

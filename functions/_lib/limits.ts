@@ -4,6 +4,9 @@ import { ApiError } from './http';
 
 const WRITE_LIMIT = 120;
 const WRITE_WINDOW_MS = 10 * 60_000;
+/** 계정 하나가 D1의 하루 쓰기 10만 줄을 다 쓰지 못하게 한다. 저장 한 번이 다섯 줄쯤이다. 하루는 그 한도처럼 UTC 0시(한국 오전 9시)에 바뀐다. */
+const DAY_WRITE_LIMIT = 600;
+const DAY_MS = 24 * 60 * 60_000;
 const READ_LIMIT = 120;
 const READ_WINDOW_MS = 60_000;
 
@@ -31,11 +34,14 @@ export function memoryLimit(limit: number, windowMs: number, maxKeys = 10_000) {
 
 const readsOver = memoryLimit(READ_LIMIT, READ_WINDOW_MS);
 
-const tooMany = (waitMs: number) =>
+const tooMany = (
+  waitMs: number,
+  message = `짧은 시간에 요청이 너무 많았어요. ${Math.max(1, Math.ceil(waitMs / 60_000))}분 뒤에 다시 해 주세요.`,
+) =>
   new ApiError(
     429,
     'too_many_requests',
-    `짧은 시간에 요청이 너무 많았어요. ${Math.max(1, Math.ceil(waitMs / 60_000))}분 뒤에 다시 해 주세요.`,
+    message,
     { 'Retry-After': String(Math.max(1, Math.ceil(waitMs / 1000))) },
   );
 
@@ -47,5 +53,8 @@ export async function limitRequests(method: string, env: Env, userId: string, no
     return;
   }
   const windowStart = now - (now % WRITE_WINDOW_MS);
-  if (!(await addWrite(env.DB, userId, windowStart, WRITE_LIMIT))) throw tooMany(windowStart + WRITE_WINDOW_MS - now);
+  const day = now - (now % DAY_MS);
+  const spent = await addWrite(env.DB, userId, { day, dayLimit: DAY_WRITE_LIMIT, windowStart, windowLimit: WRITE_LIMIT });
+  if (spent === 'day') throw tooMany(day + DAY_MS - now, '하루에 바꿀 수 있는 횟수를 다 썼어요. 오전 9시가 지나면 다시 할 수 있어요.');
+  if (spent) throw tooMany(windowStart + WRITE_WINDOW_MS - now);
 }
