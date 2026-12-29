@@ -8,6 +8,9 @@ import { cookieOf, createTestApi, randomHex, type CallOptions } from './helpers/
 import { createDevice, fakePushService, vapidKeys, type Device } from './helpers/push';
 import { addItem, dump, newImport, userIdOf } from './helpers/schedule';
 
+// 계정을 스무 개 넘게 만드는 시험이 있다.
+vi.setConfig({ testTimeout: 20_000 });
+
 const EMAIL = 'a@example.com';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
