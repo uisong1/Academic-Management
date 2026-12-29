@@ -152,8 +152,66 @@ describe('로그인과 세션', () => {
 
   it('30일이 지난 세션은 401이다', async () => {
     const { cookie } = await api.signup(EMAIL);
-    expect((await me(cookie, Date.now() + 29 * DAY)).status).toBe(200);
-    await expectError(await me(cookie, Date.now() + 30 * DAY), 401, 'unauthenticated');
+    // /api/me는 로그인을 늘리므로 다른 주소로 본다.
+    const items = (now: number) => api.call('GET', '/api/items', { cookie, now });
+    expect((await items(Date.now() + 29 * DAY)).status).toBe(200);
+    await expectError(await items(Date.now() + 30 * DAY), 401, 'unauthenticated');
+  });
+
+  describe('연장', () => {
+    const sessions = async () =>
+      (await api.db.prepare('SELECT token_hash, created_at, expires_at FROM sessions ORDER BY created_at').all())
+        .results as { token_hash: string; created_at: number; expires_at: number }[];
+
+    it('15일보다 적게 남았을 때 /api/me가 같은 로그인을 30일로 늘리고 같은 속성의 쿠키를 다시 준다', async () => {
+      const signed = await signup({ inviteCode: await api.addInvite() });
+      const cookie = cookieOf(signed);
+      const [before] = await sessions();
+      const end = before!.expires_at;
+
+      expect((await me(cookie, end - 15 * DAY)).headers.get('Set-Cookie')).toBeNull();
+      expect(await sessions()).toEqual([before]);
+
+      const now = end - 15 * DAY + 1;
+      const res = await me(cookie, now);
+      expect(res.headers.get('Set-Cookie')).toBe(signed.headers.get('Set-Cookie'));
+      expect(await sessions()).toEqual([{ ...before, expires_at: now + 30 * DAY }]);
+      expect((await me(cookie, now + 1)).headers.get('Set-Cookie')).toBeNull();
+      expect((await me(cookie, end + DAY)).status).toBe(200);
+    });
+
+    it('만료됐거나 로그아웃한 로그인은 늘리지 않고, 다른 로그인도 그대로다', async () => {
+      const { cookie, authKey } = await api.signup(EMAIL);
+      const other = cookieOf(await login(EMAIL, authKey));
+      await api.call('POST', '/api/auth/logout', { cookie: other });
+      const [before] = await sessions();
+      const end = before!.expires_at;
+      for (const [who, now] of [[cookie, end], [cookie, end + DAY], [other, end - DAY]] as const) {
+        const res = await me(who, now);
+        expect(res.headers.get('Set-Cookie')).toBeNull();
+        await expectError(res, 401, 'unauthenticated');
+      }
+      expect(await sessions()).toEqual([before]);
+    });
+
+    it('확인한 뒤 늘리기 전에 지워진 로그인은 되살아나지 않고 쿠키도 주지 않는다', async () => {
+      const { cookie } = await api.signup(EMAIL);
+      const { token_hash, expires_at } = (await sessions())[0]!;
+      const extend = (now: number) => db.extendSession(api.db, token_hash, now, now + 15 * DAY, now + 30 * DAY);
+      expect(await extend(expires_at)).toBe(false);
+      await api.call('POST', '/api/auth/logout', { cookie });
+      expect(await extend(expires_at - DAY)).toBe(false);
+      expect(await sessions()).toEqual([]);
+    });
+
+    it('늘리지 못해도 앱은 열린다', async () => {
+      const { cookie } = await api.signup(EMAIL);
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await api.db.prepare("CREATE TRIGGER fail BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, 'boom'); END").run();
+      const res = await me(cookie, Date.now() + 20 * DAY);
+      expect([res.status, res.headers.get('Set-Cookie')]).toEqual([200, null]);
+      log.mockRestore();
+    });
   });
 
   it('DB에는 비밀번호 키, 세션 토큰, 복구 코드, 초대 코드 원문이 없다', async () => {

@@ -110,7 +110,8 @@ describe('보내기', () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it.each([[201, 'sent'], [200, 'sent'], [404, 'gone'], [410, 'gone'], [302, 'failed'], [403, 'failed'], [429, 'failed'], [500, 'failed']])(
+  it.each([[201, 'sent'], [200, 'sent'], [404, 'gone'], [410, 'gone'], [302, 'failed'], [408, 'failed'], [429, 'failed'], [500, 'failed'],
+    [400, 'rejected'], [401, 'rejected'], [403, 'rejected'], [413, 'rejected']])(
     '%i을 받으면 %s', async (status, result) => {
       const service = fakePushService();
       service.answer = () => status;
@@ -118,6 +119,14 @@ describe('보내기', () => {
       expect(await sendPush(device.subscription, '{}', vapid, service.fetch)).toBe(result);
       expect(service.sent).toHaveLength(1);
       expect(JSON.stringify(log.mock.calls)).not.toContain('fcm.googleapis');
+    },
+  );
+
+  it.each([[201, 'sent'], [410, 'gone'], [403, 'rejected'], [500, 'failed']])(
+    '%i을 받은 뒤 본문을 닫지 못해도 %s이다', async (status, result) => {
+      const body = () => new ReadableStream({ cancel() { throw new TypeError('닫지 못함'); } });
+      const fetcher = (async () => new Response(body(), { status })) as unknown as typeof fetch;
+      expect(await sendPush((await createDevice()).subscription, '{}', vapid, fetcher)).toBe(result);
     },
   );
 
@@ -131,7 +140,7 @@ describe('보내기', () => {
   it('허용하지 않은 주소로는 요청하지 않는다', async () => {
     const service = fakePushService();
     const device = await createDevice('https://evil.test/push');
-    expect(await sendPush(device.subscription, '{}', vapid, service.fetch)).toBe('failed');
+    expect(await sendPush(device.subscription, '{}', vapid, service.fetch)).toBe('rejected');
     expect(service.sent).toEqual([]);
   });
 });

@@ -15,7 +15,13 @@ CREATE TABLE push_subscriptions (
   endpoint TEXT NOT NULL UNIQUE,
   p256dh TEXT NOT NULL,
   auth TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  -- 마지막 전송이 실패한 구독만 failed_at(그 시각)이 있다. 한 번이라도 보내면 셋 다 처음 값으로 돌아간다.
+  failed_at INTEGER,
+  -- 그 사이 한 번도 보내지 못하고 실패한 날(한국 날짜)의 수
+  failed_days INTEGER NOT NULL DEFAULT 0,
+  -- 마지막 실패가 다시 보내도 소용없는 거절(4xx)이었으면 1
+  rejected INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX push_subscriptions_user ON push_subscriptions(user_id);
 CREATE INDEX push_subscriptions_session ON push_subscriptions(session_hash);

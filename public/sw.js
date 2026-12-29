@@ -22,6 +22,7 @@ self.addEventListener('push', (event) => {
       body,
       icon: '/icon-192.png',
       lang: 'ko',
+      // 같은 일정의 앞 알림(하루 전)이 떠 있어도 새 알림(3시간 전)이 소리를 내게 한다. 빼면 조용히 바뀌기만 한다.
       ...(tag && { tag, renotify: true }),
     }),
   );

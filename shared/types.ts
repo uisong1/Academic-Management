@@ -59,6 +59,6 @@ export interface Reminders {
   device: string | null;
   /** 이 계정에서 알림을 켜 둔 기기 수 */
   devices: number;
-  /** 이 로그인이 끝나는 시각. 알림도 이때 멈춘다. */
+  /** 이 로그인이 끝나는 시각. 알림도 이때 멈춘다. 앱을 열면 늘어난다. */
   until: number;
 }

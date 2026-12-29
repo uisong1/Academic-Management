@@ -3,7 +3,7 @@ import { formatDate, kstNow } from '../../shared/kst';
 import { FREE_OFFSET, OFFSETS, OFFSET_LABELS, type Offset } from '../../shared/reminders';
 import type { Reminders as State } from '../../shared/types';
 import { ApiFailure, api, confirmed, messageOf } from './api';
-import { forgetDevice, isDeviceOn, pushSupport, turnOn } from './push';
+import { forgetDevice, isDeviceOn, othersOn, pushSupport, turnOn } from './push';
 import type { Authed } from './Settings';
 import { Button, ErrorText, useAction } from './ui';
 
@@ -110,8 +110,9 @@ export function Reminders({ authed, checkAccount }: { authed: Authed; checkAccou
     return device(state);
   }
 
-  function device({ publicKey, devices, until }: State) {
-    const others = devices > 0 && <p className="hint">다른 기기에서는 켜져 있어요.</p>;
+  function device(current: State) {
+    const { publicKey, until } = current;
+    const others = othersOn(current) && <p className="hint">다른 기기에서는 켜져 있어요.</p>;
     if (support === 'ios') {
       return (
         <>
@@ -142,7 +143,7 @@ export function Reminders({ authed, checkAccount }: { authed: Authed; checkAccou
     return on ? (
       <>
         <p>
-          <strong>이 기기의 알림이 켜져 있어요.</strong> 로그인이 끝나는 {formatDate(kstNow(until).date)}까지 와요. 그 뒤에는 다시 로그인하고 켜 주세요.
+          <strong>이 기기의 알림이 켜져 있어요.</strong> 2주에 한 번은 앱을 열어 주세요. 오래 열지 않으면 {formatDate(kstNow(until).date)}에 로그인이 끝나고 알림도 멈춰요.
         </p>
         <Button busy={busy} onClick={disable}>
           {busy ? '끄는 중' : '알림 끄기'}

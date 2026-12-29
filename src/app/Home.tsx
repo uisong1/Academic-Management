@@ -206,10 +206,10 @@ export function Home({
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [loaded, refresh]);
 
-  // 알림은 켠 로그인에 묶여 있어서, 다시 로그인했거나 계정을 바꿨으면 꺼져 있다.
+  // 로그인이 바뀌었거나 계속 보내지 못한 기기는 서버가 알림을 꺼 둔다. 까닭은 알 수 없어 꺼진 것만 알린다.
   const checkDevice = useCallback(async () => {
     if (!(await dropStaleDevice())) return;
-    const text = '로그인이 바뀌어 이 기기의 알림이 꺼졌어요. 설정에서 다시 켤 수 있어요.';
+    const text = '이 기기의 알림이 꺼져 있어요. 설정에서 다시 켤 수 있어요.';
     // 계정이 바뀌었다는 알림이 떠 있으면 뒤에 잇는다.
     setNotice((current) => ({ text: current?.stays ? `${current.text} ${text}` : text, stays: true }));
   }, []);

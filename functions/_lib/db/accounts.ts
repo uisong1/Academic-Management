@@ -112,6 +112,21 @@ export function findSessionUser(db: D1Database, tokenHash: string, now: number) 
     .first<{ id: string; email: string }>();
 }
 
+/** 아직 유효하고 renewBelow보다 먼저 끝나는 로그인만 expiresAt까지 늘린다. 한 문장이라 끝났거나 지워진 로그인은 되살아나지 않는다. */
+export async function extendSession(
+  db: D1Database,
+  tokenHash: string,
+  now: number,
+  renewBelow: number,
+  expiresAt: number,
+): Promise<boolean> {
+  const { meta } = await db
+    .prepare('UPDATE sessions SET expires_at = ?1 WHERE token_hash = ?2 AND expires_at > ?3 AND expires_at < ?4')
+    .bind(expiresAt, tokenHash, now, renewBelow)
+    .run();
+  return meta.changes > 0;
+}
+
 export async function deleteSession(db: D1Database, tokenHash: string): Promise<void> {
   await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
 }

@@ -23,6 +23,9 @@ async function currentSubscription(): Promise<PushSubscription | null> {
   return (await registration?.pushManager.getSubscription()) ?? null;
 }
 
+/** 이 기기 말고 켜 둔 기기가 있는지 */
+export const othersOn = ({ device, devices }: Pick<Reminders, 'device' | 'devices'>) => devices > (device ? 1 : 0);
+
 /** 브라우저의 구독과 서버가 아는 이 로그인의 구독이 같을 때만 켜진 것이다. */
 export async function isDeviceOn({ device }: Pick<Reminders, 'device'>): Promise<boolean> {
   if (!device || Notification.permission !== 'granted') return false;
@@ -63,8 +66,8 @@ export async function turnOn(publicKey: string, send: (run: () => Promise<boolea
         );
         return test === 'sent';
       } catch (error) {
-        // 푸시 서비스가 버린 구독이다. 다시 누르면 새로 만든다.
-        if (error instanceof ApiFailure && error.code === 'push_gone') await subscription.unsubscribe().catch(() => {});
+        // 푸시 서비스가 버렸거나 거절한 구독이다. 다시 누르면 새로 만든다.
+        if (error instanceof ApiFailure && ['push_gone', 'push_rejected'].includes(error.code)) await subscription.unsubscribe().catch(() => {});
         throw error;
       }
     });
@@ -82,7 +85,10 @@ export async function forgetDevice(): Promise<void> {
   }
 }
 
-/** 다른 로그인에서 켠 구독이 이 브라우저에 남아 있으면 지우고 true. 앞 계정의 알림이 더 오지 않는다. */
+/**
+ * 서버가 이 로그인의 것으로 알지 못하는 구독이 브라우저에 남아 있으면 지우고 true. 앞 계정의 알림이 더 오지 않는다.
+ * 로그인이 바뀐 것 말고도, 계속 실패했거나 기기가 10개를 넘어 서버가 지웠을 수 있다.
+ */
 export async function dropStaleDevice(): Promise<boolean> {
   try {
     const subscription = await currentSubscription();

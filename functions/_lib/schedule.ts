@@ -1,7 +1,7 @@
 import { toIcs } from '../../shared/ics';
 import { FREE_IMPORTS, type Me } from '../../shared/types';
 import { validateCourseName, validateImportItem, validateImportUpdate, validatePatch } from '../../shared/validate';
-import { requireUser } from './auth';
+import { renewSession, requireUser } from './auth';
 import { findFeed } from './db/feeds';
 import { activePass } from './db/passes';
 import * as db from './db/schedule';
@@ -34,7 +34,7 @@ export async function me(request: Request, env: Env, clock: () => number): Promi
     pass,
     feed: await findFeed(env.DB, user.id),
   };
-  return json(body);
+  return json(body, 200, await renewSession(request, env, user.session, clock()));
 }
 
 export async function listItems(request: Request, env: Env, clock: () => number): Promise<Response> {

@@ -4,6 +4,8 @@ import type { Env } from './env';
 import { ApiError, clientNetwork, json, noContent, readJson } from './http';
 
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
+/** 이보다 적게 남았을 때 앱을 열면 다시 30일로 늘린다. */
+const RENEW_BELOW_SECONDS = 15 * 24 * 60 * 60;
 const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const EMAIL_LIMIT = 10;
 const IP_LIMIT = 30;
@@ -62,12 +64,12 @@ async function countAttempt(env: Env, key: string, limit: number, now: number) {
 const countIp = async (request: Request, env: Env, now: number) =>
   countAttempt(env, await sha256Hex(`ip:${clientNetwork(request)}`), IP_LIMIT, now);
 
-/** 뒷정리(시도 횟수, 앞 로그인)는 실패해도 이미 끝난 일(새 복구 코드 전달 등)을 막지 않는다. */
+/** 곁일(시도 횟수와 앞 로그인 정리, 로그인 연장)은 실패해도 하던 일(새 복구 코드 전달 등)을 막지 않는다. */
 async function bestEffort(cleanup: () => Promise<void>) {
   try {
     await cleanup();
   } catch (error) {
-    console.error('auth: 뒷정리 실패', error);
+    console.error('auth: 곁일 실패', error);
   }
 }
 
@@ -117,6 +119,18 @@ export async function requireUser(
   const user = session ? await db.findSessionUser(env.DB, session, now) : null;
   if (!session || !user) throw new ApiError(401, 'unauthenticated', '로그인이 필요해요.');
   return { ...user, session };
+}
+
+/**
+ * 곧 끝날 로그인을 같은 토큰으로 늘리고, 늘렸으면 다시 보낼 쿠키를 돌려준다. 알림도 로그인과 함께 이어진다.
+ * 늘리지 못해도 하던 요청은 그대로 된다.
+ */
+export async function renewSession(request: Request, env: Env, session: string, now: number): Promise<HeadersInit | undefined> {
+  let extended = false;
+  await bestEffort(async () => {
+    extended = await db.extendSession(env.DB, session, now, now + RENEW_BELOW_SECONDS * 1000, now + SESSION_SECONDS * 1000);
+  });
+  return extended ? { 'Set-Cookie': sessionCookie(sessionToken(request)!, SESSION_SECONDS) } : undefined;
 }
 
 /**

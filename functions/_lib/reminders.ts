@@ -1,11 +1,11 @@
-import { TEST_MESSAGE, readOffsets, reminderMessage } from '../../shared/reminders';
+import { TEST_MESSAGE, readOffsets, reminderMessage, type Offset } from '../../shared/reminders';
 import type { Reminders } from '../../shared/types';
 import { requireUser } from './auth';
 import { sha256Hex, timingSafeEqual } from './crypto';
 import * as db from './db/reminders';
 import type { Env } from './env';
 import { ApiError, json, noContent, readJson } from './http';
-import { createVapid, readPushTarget, sendPush, type Vapid } from './webpush';
+import { createVapid, readPushTarget, sendPush, type PushResult, type Vapid } from './webpush';
 
 /**
  * 한 번 실행에 보내는 양. 나머지는 다음 분에 보낸다. 무료 요금제의 CPU 10ms와 바깥 요청 50번 안에 들어야 한다.
@@ -13,6 +13,8 @@ import { createVapid, readPushTarget, sendPush, type Vapid } from './webpush';
  */
 export const MAX_ITEMS = 20;
 export const MAX_SENDS = 20;
+/** 그 가운데 마지막 전송이 실패했던 기기에 쓰는 몫 */
+export const MAX_PROBES = 4;
 /** Workers는 응답을 기다리는 연결을 한 번에 6개까지만 연다. 더 만들면 기다리다 시간 제한에 걸린다. */
 const CONNECTIONS = 6;
 const LOG_DAYS = 30;
@@ -54,7 +56,7 @@ export async function putReminders(request: Request, env: Env, clock: () => numb
   return state(env, vapid, user, clock());
 }
 
-/** 이 기기를 켜고 바로 시험 알림을 보낸다. */
+/** 이 기기를 켜고 바로 시험 알림을 보낸다. 그 알림이 거절되면 켜지 않은 것으로 되돌린다. */
 export async function subscribe(request: Request, env: Env, clock: () => number): Promise<Response> {
   const user = await requireUser(request, env, clock());
   const vapid = await requireVapid(env, clock());
@@ -62,10 +64,14 @@ export async function subscribe(request: Request, env: Env, clock: () => number)
   if (!target) throw badRequest('이 브라우저의 알림은 쓸 수 없어요.');
   const id = await db.saveSubscription(env.DB, user.id, user.session, target, clock());
   const test = await sendPush(target, JSON.stringify(TEST_MESSAGE), vapid);
-  if (test === 'gone') {
-    await db.settle(env.DB, [], [id]);
-    throw new ApiError(409, 'push_gone', '알림을 켜지 못했어요. 다시 눌러 주세요.');
+  if (test === 'gone' || test === 'rejected') {
+    // 번호로 지워서, 그 사이에 다시 켠 구독은 건드리지 않는다.
+    await db.recordResults(env.DB, new Map([[id, 'gone']]), clock());
+    throw test === 'gone'
+      ? new ApiError(409, 'push_gone', '알림을 켜지 못했어요. 다시 눌러 주세요.')
+      : new ApiError(409, 'push_rejected', '푸시 서비스가 거절해서 알림을 켜지 못했어요. 다시 눌러도 안 되면 다른 브라우저로 해 주세요.');
   }
+  await db.recordResults(env.DB, new Map([[id, test]]), clock());
   return json({ test }, 201);
 }
 
@@ -85,49 +91,81 @@ export async function runReminders(request: Request, env: Env, clock: () => numb
   return json(await sendDueReminders(env, clock()));
 }
 
-/** 기기 수의 한도 안에서 앞에서부터 고른다. 일정 하나를 기기마다 다른 실행으로 나누지 않는다. */
-function pick(due: db.DueReminder[], devices: Map<string, db.Subscription[]>): db.DueReminder[] {
-  let sends = 0;
-  const end = due.findIndex(({ userId }) => (sends += devices.get(userId)?.length ?? 0) > MAX_SENDS);
-  return (end < 0 ? due : due.slice(0, end)).filter(({ userId }) => devices.has(userId));
+interface Send {
+  item: db.DueReminder;
+  device: db.Subscription;
 }
 
-/** 지금 보낼 알림을 보낸다. 겹쳐 실행해도 먼저 차지한 실행만 보낸다. 돌려주는 값은 전송 수다. */
+/**
+ * 한도 안에서 보낼 것을 고른다. 일정 하나는 멀쩡한 기기 모두에 함께 보낸다.
+ * 실패하던 기기는 멀쩡한 기기를 모두 챙기고 자리가 남았을 때만, 기기마다 한 건씩 오래 못 본 것부터 MAX_PROBES까지 보내 본다.
+ */
+function plan(due: db.DueReminder[], devices: Map<string, db.Subscription[]>): Send[] {
+  const sends: Send[] = [];
+  const failing: Send[] = [];
+  let room = MAX_SENDS;
+  for (const item of due) {
+    const mine = devices.get(item.userId) ?? [];
+    const healthy = mine.filter(({ failedAt }) => failedAt === null);
+    if (healthy.length > room) {
+      room = 0;
+      break;
+    }
+    room -= healthy.length;
+    sends.push(...healthy.map((device) => ({ item, device })));
+    for (const device of mine) {
+      if (device.failedAt === null || (device.rejected && device.failedAt >= item.sendAt)) continue;
+      if (!failing.some((each) => each.device === device)) failing.push({ item, device });
+    }
+  }
+  failing.sort((a, b) => a.device.failedAt! - b.device.failedAt!);
+  return [...sends, ...failing.slice(0, Math.min(room, MAX_PROBES))];
+}
+
+/** 푸시 서비스에 맡길 시간(초). 마감을 넘기지 않고, 늦으면 쓸모없으니 3시간 전 알림은 1시간, 나머지는 6시간까지다. */
+export const pushTtl = (dueAt: number, offset: Offset, now: number) =>
+  Math.max(0, Math.min(Math.floor((dueAt - now) / 1000), (offset === 180 ? 1 : 6) * 3600));
+
+/** 한 기기에 여러 건을 보냈을 때 그 기기의 상태로 남길 것. 앞의 것이 이긴다. */
+const WEIGHT: PushResult[] = ['gone', 'sent', 'rejected', 'failed'];
+
+/**
+ * 지금 보낼 알림을 보낸다. 겹쳐 실행해도 먼저 차지한 실행만 보낸다.
+ * sent와 failed는 전송 수, left는 한도 때문에 이번에 보내 보지 못한 일정 수다.
+ */
 export async function sendDueReminders(
   env: Env,
   now: number,
   fetcher: typeof fetch = fetch,
-): Promise<{ sent: number; failed: number }> {
+): Promise<{ sent: number; failed: number; left: number }> {
   const vapid = await requireVapid(env, now);
   await db.forgetOldLog(env.DB, now - LOG_DAYS * 86_400_000);
-  const due = await db.findDue(env.DB, now, MAX_ITEMS);
-  if (due.length === 0) return { sent: 0, failed: 0 };
-  const devices = await db.findSubscriptions(env.DB, due.map(({ userId }) => userId), now);
-  const claimed = await db.claim(env.DB, pick(due, devices), now);
+  const { list, total } = await db.findDue(env.DB, now, MAX_ITEMS);
+  if (total === 0) return { sent: 0, failed: 0, left: 0 };
+  const sends = plan(list, await db.findSubscriptions(env.DB, list.map(({ userId }) => userId), now));
+  const picked = [...new Set(sends.map(({ item }) => item))];
+  const claimed = new Map((await db.claim(env.DB, picked, now)).map((item) => [item, new Set<PushResult>()]));
 
-  const counts = { sent: 0, failed: 0 };
-  const gone = new Set<string>();
-  const results = claimed.map((item) => ({ item, sent: 0, failed: 0 }));
-  const queue = results.flatMap((result) => {
-    const payload = JSON.stringify(reminderMessage(result.item, now));
-    return devices.get(result.item.userId)!.map((device) => ({ result, payload, device }));
-  });
+  const counts = { sent: 0, failed: 0, left: total - picked.length };
+  const byDevice = new Map<string, PushResult>();
+  const payloads = new Map([...claimed.keys()].map((item) => [item, JSON.stringify(reminderMessage(item, now))]));
+  const queue = sends.filter(({ item }) => claimed.has(item));
   const work = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
-      const { result, payload, device } = next;
-      // 마감 뒤에 도착하지 않게, 3시간 전 알림은 3시간만 맡긴다.
-      const ttl = Math.min(result.item.offset, 12 * 60) * 60;
-      const outcome = await sendPush(device, payload, vapid, fetcher, ttl);
-      if (outcome === 'gone') gone.add(device.id);
-      else {
-        result[outcome]++;
-        counts[outcome]++;
-      }
+      const { item, device } = next;
+      const ttl = pushTtl(item.sendAt + item.offset * 60_000, item.offset, now);
+      const result = await sendPush(device, payloads.get(item)!, vapid, fetcher, ttl);
+      claimed.get(item)!.add(result);
+      const before = byDevice.get(device.id);
+      if (!before || WEIGHT.indexOf(result) < WEIGHT.indexOf(before)) byDevice.set(device.id, result);
+      if (result === 'sent') counts.sent++;
+      else if (result !== 'gone') counts.failed++;
     }
   };
   await Promise.all(Array.from({ length: CONNECTIONS }, work));
 
-  const unsent = results.filter(({ sent, failed }) => sent === 0 && failed > 0).map(({ item }) => item);
-  await db.settle(env.DB, unsent, [...gone]);
+  // 거절만 받은 일정은 다시 보내도 같으므로 놓지 않는다.
+  await db.release(env.DB, [...claimed].filter(([, got]) => got.has('failed') && !got.has('sent')).map(([item]) => item));
+  await db.recordResults(env.DB, byDevice, now);
   return counts;
 }

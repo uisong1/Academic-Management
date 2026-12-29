@@ -13,7 +13,8 @@ export interface PushTarget {
   endpoint: string;
   keys: PushKeys;
 }
-export type PushResult = 'sent' | 'gone' | 'failed';
+/** gone은 없어진 구독, rejected는 다시 보내도 소용없는 거절, failed는 곧 나아질 수 있는 실패 */
+export type PushResult = 'sent' | 'gone' | 'rejected' | 'failed';
 
 export interface Vapid {
   publicKey: string;
@@ -25,8 +26,8 @@ export interface Vapid {
 
 const SUBJECT = 'https://academic-management.pages.dev';
 const TOKEN_SECONDS = 12 * 60 * 60;
-/** 기기가 꺼져 있으면 푸시 서비스가 이 시간까지 들고 있다. */
-const DEFAULT_TTL = 12 * 60 * 60;
+/** 기기가 꺼져 있으면 푸시 서비스가 이 시간까지 들고 있다. 확인용 알림은 늦게 오면 쓸모가 없다. */
+const DEFAULT_TTL = 10 * 60;
 const TIMEOUT_MS = 5_000;
 const MAX_ENDPOINT = 2048;
 const RECORD_SIZE = 4096;
@@ -143,7 +144,14 @@ function tokenFor(vapid: Vapid, endpoint: string): Promise<string> {
   return token;
 }
 
-/** 던지지 않는다. gone은 다시 쓸 수 없는 구독이다. ttl은 초. */
+function resultOf(status: number): PushResult {
+  if (status >= 200 && status < 300) return 'sent';
+  if (status === 404 || status === 410) return 'gone';
+  // 408은 시간 초과, 429는 너무 잦음이라 나중에는 될 수 있다.
+  return status >= 400 && status < 500 && status !== 408 && status !== 429 ? 'rejected' : 'failed';
+}
+
+/** 던지지 않는다. ttl은 초. */
 export async function sendPush(
   { endpoint, keys }: PushTarget,
   payload: string,
@@ -151,7 +159,7 @@ export async function sendPush(
   fetcher: typeof fetch = fetch,
   ttl = DEFAULT_TTL,
 ): Promise<PushResult> {
-  if (!isPushEndpoint(endpoint)) return 'failed';
+  if (!isPushEndpoint(endpoint)) return 'rejected';
   try {
     const [body, token] = await Promise.all([encryptPush(payload, keys), tokenFor(vapid, endpoint)]);
     const response = await fetcher(endpoint, {
@@ -167,10 +175,11 @@ export async function sendPush(
       redirect: 'manual',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    await response.body?.cancel();
-    if (response.ok) return 'sent';
-    if (response.status === 404 || response.status === 410) return 'gone';
-    console.error('push: 거절됨', response.status);
+    const result = resultOf(response.status);
+    // 본문은 읽지 않는다. 닫지 못해도 이미 정해진 결과는 그대로다.
+    response.body?.cancel().catch(() => {});
+    if (result === 'rejected' || result === 'failed') console.error('push: 거절됨', response.status);
+    return result;
   } catch (error) {
     // 오류 글에는 푸시 주소가 들어 있을 수 있어 종류만 남긴다.
     console.error('push: 전송 실패', error instanceof Error ? error.name : 'unknown');

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DUE_SQL, dueParams } from '../functions/_lib/db/reminders';
-import { MAX_ITEMS, MAX_SENDS, sendDueReminders } from '../functions/_lib/reminders';
+import { DUE_SQL, MAX_FAILED_DAYS, dueParams } from '../functions/_lib/db/reminders';
+import { MAX_ITEMS, MAX_PROBES, MAX_SENDS, pushTtl, sendDueReminders } from '../functions/_lib/reminders';
 import { sha256Hex } from '../functions/_lib/crypto';
 import { addDays, kstNow } from '../shared/kst';
 import type { Reminders } from '../shared/types';
@@ -84,7 +84,7 @@ describe('보낼 시각', () => {
   ])('하루 전 15:00의 %s에는 %3$i건', async (_, late, count) => {
     await enable();
     await exam();
-    expect(await run(DAY_BEFORE + late)).toEqual({ sent: count, failed: 0 });
+    expect(await run(DAY_BEFORE + late)).toEqual({ sent: count, failed: 0, left: 0 });
     expect(service.sent).toHaveLength(count);
   });
 
@@ -100,8 +100,7 @@ describe('보낼 시각', () => {
       date: DATE,
       tag: id,
     });
-    // 마감이 지난 뒤에는 배달하지 않는다.
-    expect(service.sent[0]!.headers.get('TTL')).toBe(String(12 * 3600));
+    expect(service.sent[0]!.headers.get('TTL')).toBe(String(6 * 3600));
   });
 
   it('장소가 없으면 날짜와 시각만, 시각도 없으면 시각 미정이라고 쓴다', async () => {
@@ -123,6 +122,19 @@ describe('보낼 시각', () => {
     expect((await run(nine - DAY)).sent).toBe(1);
     expect((await run(nine - 3 * HOUR)).sent).toBe(0);
     expect((await run(nine)).sent).toBe(0);
+  });
+
+  it('푸시 서비스에는 마감 전까지만, 길어도 6시간(3시간 전 알림은 1시간)만 맡긴다', async () => {
+    expect(pushTtl(DUE, 1440, DAY_BEFORE)).toBe(6 * 3600);
+    expect(pushTtl(DUE, 180, DUE - 150 * MINUTE)).toBe(3600);
+    expect(pushTtl(DUE, 1440, DUE - 90_500)).toBe(90);
+    expect(pushTtl(DUE, 180, DUE + 1)).toBe(0);
+    await api.grantPass(EMAIL);
+    await enable();
+    await setOffsets([180]);
+    await exam();
+    await run(DUE - 180 * MINUTE);
+    expect(service.sent.map(({ headers }) => headers.get('TTL'))).toEqual(['3600']);
   });
 
   it.each(['00:00', '00:10', '23:50', '23:59'])('한국 자정 앞뒤의 마감(%s)도 정각과 29분 뒤에 찾는다', async (dueTime) => {
@@ -162,12 +174,12 @@ describe('한 번만', () => {
     await enable();
     await exam();
     service.answer = () => 503;
-    expect(await run(DAY_BEFORE)).toEqual({ sent: 0, failed: 1 });
+    expect(await run(DAY_BEFORE)).toEqual({ sent: 0, failed: 1, left: 0 });
     service.answer = () => { throw new TypeError('끊김'); };
-    expect(await run(DAY_BEFORE + MINUTE)).toEqual({ sent: 0, failed: 1 });
+    expect(await run(DAY_BEFORE + MINUTE)).toEqual({ sent: 0, failed: 1, left: 0 });
     service.answer = () => 201;
-    expect(await run(DAY_BEFORE + 2 * MINUTE)).toEqual({ sent: 1, failed: 0 });
-    expect(await run(DAY_BEFORE + 3 * MINUTE)).toEqual({ sent: 0, failed: 0 });
+    expect(await run(DAY_BEFORE + 2 * MINUTE)).toEqual({ sent: 1, failed: 0, left: 0 });
+    expect(await run(DAY_BEFORE + 3 * MINUTE)).toEqual({ sent: 0, failed: 0, left: 0 });
   });
 
   it('한 기기라도 받았으면 다시 보내지 않는다', async () => {
@@ -176,8 +188,8 @@ describe('한 번만', () => {
     await enable(cookieOf(login));
     await exam();
     service.answer = (url) => (url === phone.endpoint ? 201 : 503);
-    expect(await run(DAY_BEFORE)).toEqual({ sent: 1, failed: 1 });
-    expect(await run(DAY_BEFORE + MINUTE)).toEqual({ sent: 0, failed: 0 });
+    expect(await run(DAY_BEFORE)).toEqual({ sent: 1, failed: 1, left: 0 });
+    expect(await run(DAY_BEFORE + MINUTE)).toEqual({ sent: 0, failed: 0, left: 0 });
   });
 
   it('30일 지난 기록은 지운다', async () => {
@@ -201,7 +213,7 @@ describe('일정이 바뀌면', () => {
     const gone = await exam();
     await patch(done.id, { done: true });
     await api.call('DELETE', `/api/items/${gone.id}`, { cookie });
-    expect(await run(DAY_BEFORE)).toEqual({ sent: 0, failed: 0 });
+    expect(await run(DAY_BEFORE)).toEqual({ sent: 0, failed: 0, left: 0 });
   });
 
   it('마감을 바꾸면 새 마감으로 다시 간다', async () => {
@@ -316,6 +328,15 @@ describe('기기와 로그인', () => {
     expect(JSON.stringify(state)).not.toContain('fcm.googleapis');
   });
 
+  it.each([400, 401, 403, 413])('시험 알림이 %i로 거절되면 켜지 않고, 켜 두었던 같은 기기도 지운다', async (status) => {
+    const device = await enable();
+    service.answer = () => status;
+    const res = await api.call('POST', '/api/reminders/subscription', { cookie, body: device.subscription });
+    expect(await errorOf(res)).toEqual([409, 'push_rejected']);
+    expect((await dump(api)).push_subscriptions).toEqual([]);
+    expect(await read()).toMatchObject({ device: null, devices: 0 });
+  });
+
   it('시험 알림이 일시 오류면 저장은 하고, 못 쓰는 구독이면 저장하지 않는다', async () => {
     const device = await createDevice();
     const post = () => api.call('POST', '/api/reminders/subscription', { cookie, body: device.subscription });
@@ -352,7 +373,7 @@ describe('기기와 로그인', () => {
       const laptop = await enable(other);
       await exam({ title: `시험 ${status}` });
       service.answer = (url) => (url === phone.endpoint ? status : 201);
-      expect(await run(DAY_BEFORE)).toEqual({ sent: 1, failed: 0 });
+      expect(await run(DAY_BEFORE)).toEqual({ sent: 1, failed: 0, left: 0 });
       const rows = (await dump(api)).push_subscriptions as { endpoint: string }[];
       expect(rows.map(({ endpoint }) => endpoint)).toEqual([laptop.endpoint]);
       service.answer = () => 201;
@@ -456,6 +477,14 @@ describe('한 번에 보내는 양', () => {
     expect((await run(DAY_BEFORE + 2 * MINUTE)).sent).toBe(0);
   });
 
+  it('한도를 넘으면 남은 일정 수를 함께 알려 준다', async () => {
+    await enable();
+    await fill(cookie, MAX_ITEMS + 7);
+    const res = await cron(`Bearer ${SECRET}`);
+    expect(await res.json()).toEqual({ sent: MAX_ITEMS, failed: 0, left: 7 });
+    expect(await run(DAY_BEFORE + MINUTE)).toEqual({ sent: 7, failed: 0, left: 0 });
+  });
+
   it('기기가 많아도 전송은 한도를 넘지 않고, 일정 하나는 모든 기기에 함께 간다', async () => {
     await enable();
     for (let i = 1; i < 7; i++) {
@@ -488,7 +517,160 @@ describe('한 번에 보내는 양', () => {
     const plan = await api.db.prepare(`EXPLAIN QUERY PLAN ${DUE_SQL}`).bind(...dueParams(DAY_BEFORE, 20)).all<{ detail: string }>();
     const details = (plan.results as { detail: string }[]).map(({ detail }) => detail);
     expect(details.filter((detail) => detail.includes('items_due'))).toHaveLength(2);
-    expect(details.filter((detail) => /^SCAN (?!w\b|json_each|due\b|ranked\b|\(|value|o\b)/.test(detail))).toEqual([]);
+    expect(details.filter((detail) => /^SCAN (?!w\b|json_each|due\b|open\b|ranked\b|\(|value|o\b)/.test(detail))).toEqual([]);
+  });
+});
+
+describe('계속 실패하는 기기', () => {
+  interface Row { endpoint: string; failed_days: number; failed_at: number | null; rejected: number }
+  const rows = async () => (await dump(api)).push_subscriptions as unknown as Row[];
+  const loginAgain = async (key: string, email: string, i: number) =>
+    cookieOf(await api.call('POST', '/api/auth/login', { ip: `203.0.113.${i + 1}`, body: { email, authKey: key } }));
+  const sentTo = (device: Device) => service.sent.filter(({ url }) => url === device.endpoint).length;
+
+  /** 계정마다 기기를 켜고 같은 마감의 시험을 넣는다. */
+  async function crowd(accounts: number, devicesEach: number) {
+    const dead = new Set<string>();
+    const cookies: string[] = [];
+    for (let i = 0; i < accounts; i++) {
+      const email = `dead${i}@example.com`;
+      const user = await api.signup(email);
+      cookies.push(user.cookie);
+      dead.add((await enable(user.cookie)).endpoint);
+      for (let j = 1; j < devicesEach; j++) dead.add((await enable(await loginAgain(user.authKey, email, i * 10 + j))).endpoint);
+    }
+    return { dead, cookies };
+  }
+
+  it('두 계정의 죽은 기기 20대가 처음 실패해도, 한 대뿐인 사람은 첫 실행에 받는다', async () => {
+    const { dead, cookies } = await crowd(2, 10);
+    for (const each of cookies) await exam({ dueTime: '14:59' }, each);
+    const mine = await enable();
+    await exam();
+    service.answer = (url) => (dead.has(url) ? 503 : 201);
+    await run(DAY_BEFORE);
+    expect(sentTo(mine)).toBe(1);
+  });
+
+  it.each([[2, 10, 503], [20, 1, 403]])(
+    '%i계정 x %i대가 앞에서 %i로 실패했으면, 다음 마감은 멀쩡한 기기가 첫 실행에 받는다', async (accounts, each, status) => {
+      const { dead, cookies } = await crowd(accounts, each);
+      for (const who of cookies) {
+        await exam({ dueDate: addDays(DATE, -1), title: '먼저' }, who);
+        await exam({ dueTime: '14:59' }, who);
+      }
+      const mine = await enable();
+      await exam();
+      service.answer = (url) => (dead.has(url) ? status : 201);
+      await run(DAY_BEFORE - DAY);
+      expect((await rows()).filter(({ failed_days }) => failed_days === 1)).toHaveLength(20);
+      service.sent.length = 0;
+      const counts = await run(DAY_BEFORE);
+      expect(sentTo(mine)).toBe(1);
+      expect(counts).toMatchObject({ sent: 1, failed: MAX_PROBES });
+    },
+    60_000,
+  );
+
+  it('기록이 없던 기기 20대가 403이어도, 멀쩡한 기기는 늦어도 다음 실행에 받는다', async () => {
+    const { dead, cookies } = await crowd(20, 1);
+    for (const who of cookies) await exam({ dueTime: '14:59' }, who);
+    const mine = await enable();
+    await exam();
+    service.answer = (url) => (dead.has(url) ? 403 : 201);
+    await run(DAY_BEFORE);
+    await run(DAY_BEFORE + MINUTE);
+    expect(sentTo(mine)).toBe(1);
+  });
+
+  it('실패하던 기기만 있으면 실행마다 조금씩, 오래 못 본 것부터 돌아가며 확인한다', async () => {
+    const { cookies } = await crowd(10, 1);
+    for (const who of cookies) await exam({}, who);
+    service.answer = () => 503;
+    await run(DAY_BEFORE);
+    service.sent.length = 0;
+    for (let minute = 1; minute <= 3; minute++) {
+      expect(await run(DAY_BEFORE + minute * MINUTE)).toEqual({ sent: 0, failed: MAX_PROBES, left: 10 - MAX_PROBES });
+    }
+    expect(new Set(service.sent.map(({ url }) => url)).size).toBe(10);
+  });
+
+  it('멀쩡한 기기와 실패하던 기기가 함께 있으면 멀쩡한 기기가 먼저이고, 실패하던 기기도 확인한다', async () => {
+    const good = await enable();
+    const bad = await enable(await loginAgain(authKey, EMAIL, 1));
+    await exam({ dueTime: '14:00' });
+    await exam();
+    service.answer = (url) => (url === bad.endpoint ? 503 : 201);
+    await run(DAY_BEFORE - HOUR);
+    service.sent.length = 0;
+    service.answer = () => 201;
+    expect(await run(DAY_BEFORE)).toEqual({ sent: 2, failed: 0, left: 0 });
+    expect([sentTo(good), sentTo(bad)]).toEqual([1, 1]);
+    expect((await rows()).map(({ failed_days, failed_at }) => [failed_days, failed_at])).toEqual([[0, null], [0, null]]);
+  });
+
+  it('푸시 서비스가 몇 시간 멈췄다가 돌아오면 구독이 모두 남고 알림이 다시 간다', async () => {
+    const { cookies } = await crowd(3, 1);
+    for (const who of cookies) {
+      for (const dueTime of ['12:00', '13:00', '14:00', '15:00']) await exam({ dueTime }, who);
+    }
+    service.answer = () => 503;
+    for (let minute = 0; minute < 170; minute += 5) await run(DAY_BEFORE - 3 * HOUR + minute * MINUTE);
+    expect((await rows()).map(({ failed_days }) => failed_days)).toEqual([1, 1, 1]);
+    service.answer = () => 201;
+    expect((await run(DAY_BEFORE)).sent).toBe(3);
+    expect((await rows()).map(({ failed_days, failed_at }) => [failed_days, failed_at])).toEqual(Array(3).fill([0, null]));
+  });
+
+  it(`서로 다른 ${MAX_FAILED_DAYS}일에 이어서 실패하면 지우고, 사이에 한 번이라도 가면 처음부터 센다`, async () => {
+    await enable();
+    const day = (i: number) => addDays(DATE, i - 9);
+    for (let i = 0; i < 9; i++) await exam({ dueDate: addDays(day(i), 1) });
+    const go = async (i: number, status: number) => {
+      service.answer = () => status;
+      await run(at(day(i), '15:00'));
+      await run(at(day(i), '15:01'));
+      return (await rows()).map(({ failed_days }) => failed_days);
+    };
+    for (let i = 0; i < MAX_FAILED_DAYS - 1; i++) expect(await go(i, i % 2 ? 403 : 503)).toEqual([i + 1]);
+    expect(await go(MAX_FAILED_DAYS - 1, 201)).toEqual([0]);
+    // 남은 날은 직접 앞당겨 센다.
+    await api.db.prepare('UPDATE push_subscriptions SET failed_days = ?, failed_at = ?')
+      .bind(MAX_FAILED_DAYS - 1, at(day(MAX_FAILED_DAYS - 1), '15:01')).run();
+    expect(await go(MAX_FAILED_DAYS, 503)).toEqual([]);
+  });
+
+  it.each([400, 401, 403, 413])('%i로 거절된 일정은 다시 보내지 않고, 다음 일정은 보내 본다', async (status) => {
+    await enable();
+    await exam();
+    await exam({ dueTime: '15:10', title: '다음' });
+    service.answer = () => status;
+    expect(await run(DAY_BEFORE)).toEqual({ sent: 0, failed: 1, left: 0 });
+    expect(await run(DAY_BEFORE + MINUTE)).toEqual({ sent: 0, failed: 0, left: 0 });
+    service.answer = () => 201;
+    expect(await run(DAY_BEFORE + 10 * MINUTE)).toEqual({ sent: 1, failed: 0, left: 0 });
+  });
+
+  it('한 기기는 거절되고 한 기기는 일시 오류면, 일시 오류인 기기로만 다시 보낸다', async () => {
+    const refused = await enable();
+    const busy = await enable(await loginAgain(authKey, EMAIL, 1));
+    await exam();
+    service.answer = (url) => (url === refused.endpoint ? 403 : 503);
+    expect(await run(DAY_BEFORE)).toEqual({ sent: 0, failed: 2, left: 0 });
+    service.answer = () => 201;
+    expect(await run(DAY_BEFORE + MINUTE)).toEqual({ sent: 1, failed: 0, left: 0 });
+    expect([sentTo(refused), sentTo(busy)]).toEqual([1, 2]);
+  });
+
+  it('확인용 알림이 일시 오류였던 기기는 멀쩡한 기기 뒤로 가고, 다시 켜면 처음부터 센다', async () => {
+    const device = await createDevice();
+    const post = () => api.call('POST', '/api/reminders/subscription', { cookie, body: device.subscription });
+    service.answer = () => 429;
+    expect(await (await post()).json()).toEqual({ test: 'failed' });
+    expect(await rows()).toMatchObject([{ failed_days: 1, failed_at: expect.any(Number), rejected: 0 }]);
+    service.answer = () => 201;
+    expect(await (await post()).json()).toEqual({ test: 'sent' });
+    expect(await rows()).toMatchObject([{ failed_days: 0, failed_at: null, rejected: 0 }]);
   });
 });
 
@@ -497,7 +679,7 @@ describe('예약 실행 주소', () => {
     await enable();
     await exam();
     const res = await cron(`Bearer ${SECRET}`);
-    expect([res.status, await res.json()]).toEqual([200, { sent: 1, failed: 0 }]);
+    expect([res.status, await res.json()]).toEqual([200, { sent: 1, failed: 0, left: 0 }]);
   });
 
   it('틀리거나 없으면 없는 주소와 똑같은 404이고 보내지 않는다', async () => {
@@ -573,4 +755,25 @@ it('이미 있던 일정에는 마이그레이션 시각이 적혀, 지나간 �
   expect((await dump(api)).daily_counts).toEqual(before);
   await enable();
   expect((await run(DAY_BEFORE)).sent).toBe(1);
+});
+
+describe('로그인 연장', () => {
+  it('2주마다 앱을 열면 16주 뒤에도 알림이 온다', async () => {
+    await enable();
+    const start = Date.now();
+    for (let day = 14; day <= 112; day += 14) {
+      expect((await api.call('GET', '/api/me', { cookie, now: start + day * DAY })).status).toBe(200);
+    }
+    const dueDate = addDays(kstNow(start).date, 114);
+    await exam({ dueDate });
+    expect((await run(at(dueDate, '15:00') - DAY)).sent).toBe(1);
+  });
+});
+
+it('다른 기기가 켜져 있는지 셀 때 이 기기는 뺀다', async () => {
+  const { othersOn } = await import('../src/app/push');
+  expect(othersOn({ device: null, devices: 0 })).toBe(false);
+  expect(othersOn({ device: 'a', devices: 1 })).toBe(false);
+  expect(othersOn({ device: 'a', devices: 2 })).toBe(true);
+  expect(othersOn({ device: null, devices: 1 })).toBe(true);
 });
