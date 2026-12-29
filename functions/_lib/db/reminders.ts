@@ -72,7 +72,7 @@ export async function saveSubscription(
          WHERE token_hash = ?3 AND user_id = ?2 AND expires_at > ?7
          ON CONFLICT (endpoint) DO UPDATE SET id = excluded.id, user_id = excluded.user_id,
            session_hash = excluded.session_hash, p256dh = excluded.p256dh, auth = excluded.auth,
-           created_at = excluded.created_at, failed_at = NULL, failed_days = 0, rejected = 0`,
+           created_at = excluded.created_at, failed_at = NULL, failed_days = 0`,
       )
       .bind(id, userId, sessionHash, endpoint, keys.p256dh, keys.auth, now),
     db
@@ -111,7 +111,6 @@ const inWindow = (time: string) =>
  * 지금 보낼 일정. ?1은 dueWindows의 JSON, ?2는 지금, ?3은 최대 개수다. total은 자르기 전의 개수다.
  * 멀쩡한 기기(마지막 전송이 실패하지 않은 것)가 있는 사람이 모두 앞이고, 그 안에서 사람마다 한 건씩 돌아가며,
  * 기기가 적은 사람부터 골라 한 번에 더 많은 사람에게 보낸다. 실패하던 기기뿐인 사람은 뒤에서 오래 못 본 순서로 돈다.
- * 알림 때가 된 뒤에 거절된 기기는 그 일정을 보낼 곳으로 치지 않는다.
  */
 export const DUE_SQL = `
   WITH due AS (
@@ -133,7 +132,6 @@ export const DUE_SQL = `
       ROW_NUMBER() OVER (PARTITION BY open.user_id ORDER BY open.send_at, open.id) AS turn
     FROM open CROSS JOIN push_subscriptions p CROSS JOIN sessions s
     WHERE p.user_id = open.user_id AND s.token_hash = p.session_hash AND s.user_id = p.user_id AND s.expires_at > ?2
-    AND NOT (p.rejected = 1 AND p.failed_at >= open.send_at)
     GROUP BY open.id, open.offset
   )
   SELECT ranked.id, ranked.user_id AS userId, ranked.offset, ranked.due_key AS dueKey, ranked.kind, ranked.title,
@@ -167,23 +165,23 @@ export async function findDue(db: D1Database, now: number, limit: number): Promi
 }
 
 /** failedAt은 마지막 전송이 실패한 시각, 실패하지 않았으면 null */
-export type Subscription = PushTarget & { id: string; failedAt: number | null; rejected: boolean };
+export type Subscription = PushTarget & { id: string; failedAt: number | null };
 
 /** 사용자마다 지금 켜져 있는 기기 */
 export async function findSubscriptions(db: D1Database, userIds: string[], now: number): Promise<Map<string, Subscription[]>> {
   const { results } = await db
     .prepare(
-      `SELECT p.id, p.user_id AS userId, p.endpoint, p.p256dh, p.auth, p.failed_at AS failedAt, p.rejected
+      `SELECT p.id, p.user_id AS userId, p.endpoint, p.p256dh, p.auth, p.failed_at AS failedAt
        ${LIVE_SUBSCRIPTIONS('p.user_id', '?2')} AND p.user_id IN (SELECT value FROM json_each(?1))`,
     )
     .bind(JSON.stringify([...new Set(userIds)]), now)
     .all<{
-      id: string; userId: string; endpoint: string; p256dh: string; auth: string; failedAt: number | null; rejected: number;
+      id: string; userId: string; endpoint: string; p256dh: string; auth: string; failedAt: number | null;
     }>();
   const byUser = new Map<string, Subscription[]>();
-  for (const { id, userId, endpoint, p256dh, auth, failedAt, rejected } of results) {
+  for (const { id, userId, endpoint, p256dh, auth, failedAt } of results) {
     const mine = byUser.get(userId) ?? [];
-    mine.push({ id, endpoint, keys: { p256dh, auth }, failedAt, rejected: rejected === 1 });
+    mine.push({ id, endpoint, keys: { p256dh, auth }, failedAt });
     byUser.set(userId, mine);
   }
   return byUser;
@@ -230,16 +228,16 @@ export async function recordResults(db: D1Database, results: Map<string, PushRes
   const listed = (param: string) => `id IN (SELECT value FROM json_each(${param}))`;
   await db.batch([
     db
-      .prepare(`UPDATE push_subscriptions SET failed_at = NULL, failed_days = 0, rejected = 0
+      .prepare(`UPDATE push_subscriptions SET failed_at = NULL, failed_days = 0
          WHERE ${listed('?1')} AND failed_at IS NOT NULL`)
       .bind(ids('sent')),
     db
       .prepare(
-        `UPDATE push_subscriptions SET rejected = ${listed('?2')}, failed_at = ?3,
-           failed_days = failed_days + (failed_at IS NULL OR ${KST_DAY('failed_at')} < ${KST_DAY('?3')})
+        `UPDATE push_subscriptions SET failed_at = ?2,
+           failed_days = failed_days + (failed_at IS NULL OR ${KST_DAY('failed_at')} < ${KST_DAY('?2')})
          WHERE ${listed('?1')}`,
       )
-      .bind(ids('failed', 'rejected'), ids('rejected'), now),
+      .bind(ids('failed', 'rejected'), now),
     db
       .prepare(`DELETE FROM push_subscriptions WHERE ${listed('?1')} OR (${listed('?2')} AND failed_days >= ?3)`)
       .bind(ids('gone'), ids('failed', 'rejected'), MAX_FAILED_DAYS),

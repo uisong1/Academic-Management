@@ -522,7 +522,7 @@ describe('한 번에 보내는 양', () => {
 });
 
 describe('계속 실패하는 기기', () => {
-  interface Row { endpoint: string; failed_days: number; failed_at: number | null; rejected: number }
+  interface Row { endpoint: string; failed_days: number; failed_at: number | null }
   const rows = async () => (await dump(api)).push_subscriptions as unknown as Row[];
   const loginAgain = async (key: string, email: string, i: number) =>
     cookieOf(await api.call('POST', '/api/auth/login', { ip: `203.0.113.${i + 1}`, body: { email, authKey: key } }));
@@ -651,15 +651,55 @@ describe('계속 실패하는 기기', () => {
     expect(await run(DAY_BEFORE + 10 * MINUTE)).toEqual({ sent: 1, failed: 0, left: 0 });
   });
 
-  it('한 기기는 거절되고 한 기기는 일시 오류면, 일시 오류인 기기로만 다시 보낸다', async () => {
+  it('실패했던 기기도 되살아나면, 같은 때의 일정 두 건을 멀쩡한 기기와 똑같이 받는다', async () => {
+    const phone = await enable();
+    const laptop = await enable(await loginAgain(authKey, EMAIL, 1));
+    await exam({ dueDate: addDays(DATE, -1), title: '먼저' });
+    service.answer = (url) => (url === phone.endpoint ? 503 : 201);
+    await run(DAY_BEFORE - DAY);
+    await exam({ title: '하나' });
+    await exam({ title: '둘' });
+    service.answer = () => 201;
+    service.sent.length = 0;
+    await run(DAY_BEFORE);
+    expect([sentTo(phone), sentTo(laptop)]).toEqual([2, 2]);
+  });
+
+  it('한 번 거절돼도, 아직 보내 보지 않은 다른 일정은 보낸다', async () => {
+    const mine = await enable();
+    await exam({ title: '하나' });
+    await exam({ title: '둘' });
+    let first = true;
+    service.answer = () => (first ? ((first = false), 403) : 201);
+    service.sent.length = 0;
+    for (let minute = 0; minute < 3; minute++) await run(DAY_BEFORE + minute * MINUTE);
+    expect(sentTo(mine)).toBe(2);
+  });
+
+  it('없어진 기기뿐이었으면 일정을 놓아, 실패하던 다른 기기가 다음에 받는다', async () => {
+    const flaky = await enable();
+    const gone = await enable(await loginAgain(authKey, EMAIL, 1));
+    await exam({ dueDate: addDays(DATE, -1), title: '먼저' });
+    service.answer = (url) => (url === flaky.endpoint ? 503 : 201);
+    await run(DAY_BEFORE - DAY);
+    await exam();
+    service.answer = (url) => (url === gone.endpoint ? 410 : 503);
+    await run(DAY_BEFORE);
+    service.answer = () => 201;
+    service.sent.length = 0;
+    expect(await run(DAY_BEFORE + MINUTE)).toMatchObject({ sent: 1 });
+    expect(sentTo(flaky)).toBe(1);
+  });
+
+  it('한 기기는 거절되고 한 기기는 일시 오류면, 그 일정을 다시 보낸다', async () => {
     const refused = await enable();
     const busy = await enable(await loginAgain(authKey, EMAIL, 1));
     await exam();
     service.answer = (url) => (url === refused.endpoint ? 403 : 503);
     expect(await run(DAY_BEFORE)).toEqual({ sent: 0, failed: 2, left: 0 });
     service.answer = () => 201;
-    expect(await run(DAY_BEFORE + MINUTE)).toEqual({ sent: 1, failed: 0, left: 0 });
-    expect([sentTo(refused), sentTo(busy)]).toEqual([1, 2]);
+    expect(await run(DAY_BEFORE + MINUTE)).toEqual({ sent: 2, failed: 0, left: 0 });
+    expect([sentTo(refused), sentTo(busy)]).toEqual([2, 2]);
   });
 
   it('확인용 알림이 일시 오류였던 기기는 멀쩡한 기기 뒤로 가고, 다시 켜면 처음부터 센다', async () => {
@@ -667,10 +707,10 @@ describe('계속 실패하는 기기', () => {
     const post = () => api.call('POST', '/api/reminders/subscription', { cookie, body: device.subscription });
     service.answer = () => 429;
     expect(await (await post()).json()).toEqual({ test: 'failed' });
-    expect(await rows()).toMatchObject([{ failed_days: 1, failed_at: expect.any(Number), rejected: 0 }]);
+    expect(await rows()).toMatchObject([{ failed_days: 1, failed_at: expect.any(Number) }]);
     service.answer = () => 201;
     expect(await (await post()).json()).toEqual({ test: 'sent' });
-    expect(await rows()).toMatchObject([{ failed_days: 0, failed_at: null, rejected: 0 }]);
+    expect(await rows()).toMatchObject([{ failed_days: 0, failed_at: null }]);
   });
 });
 

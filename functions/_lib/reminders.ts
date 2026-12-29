@@ -98,11 +98,12 @@ interface Send {
 
 /**
  * 한도 안에서 보낼 것을 고른다. 일정 하나는 멀쩡한 기기 모두에 함께 보낸다.
- * 실패하던 기기는 멀쩡한 기기를 모두 챙기고 자리가 남았을 때만, 기기마다 한 건씩 오래 못 본 것부터 MAX_PROBES까지 보내 본다.
+ * 실패하던 기기는 멀쩡한 기기를 모두 챙기고 자리가 남았을 때만, 기기마다 한 건씩 돌아가며 오래 못 본 것부터 MAX_PROBES까지 보내 본다.
  */
 function plan(due: db.DueReminder[], devices: Map<string, db.Subscription[]>): Send[] {
   const sends: Send[] = [];
-  const failing: Send[] = [];
+  const failing: (Send & { turn: number })[] = [];
+  const turns = new Map<db.Subscription, number>();
   let room = MAX_SENDS;
   for (const item of due) {
     const mine = devices.get(item.userId) ?? [];
@@ -114,11 +115,13 @@ function plan(due: db.DueReminder[], devices: Map<string, db.Subscription[]>): S
     room -= healthy.length;
     sends.push(...healthy.map((device) => ({ item, device })));
     for (const device of mine) {
-      if (device.failedAt === null || (device.rejected && device.failedAt >= item.sendAt)) continue;
-      if (!failing.some((each) => each.device === device)) failing.push({ item, device });
+      if (device.failedAt === null) continue;
+      const turn = turns.get(device) ?? 0;
+      turns.set(device, turn + 1);
+      failing.push({ item, device, turn });
     }
   }
-  failing.sort((a, b) => a.device.failedAt! - b.device.failedAt!);
+  failing.sort((a, b) => a.turn - b.turn || a.device.failedAt! - b.device.failedAt!);
   return [...sends, ...failing.slice(0, Math.min(room, MAX_PROBES))];
 }
 
@@ -164,8 +167,9 @@ export async function sendDueReminders(
   };
   await Promise.all(Array.from({ length: CONNECTIONS }, work));
 
-  // 거절만 받은 일정은 다시 보내도 같으므로 놓지 않는다.
-  await db.release(env.DB, [...claimed].filter(([, got]) => got.has('failed') && !got.has('sent')).map(([item]) => item));
+  // 거절만 받은 일정은 다시 보내도 같으므로 놓지 않는다. 없어진 기기뿐이었으면 아직 못 보내 본 기기가 있을 수 있어 놓는다.
+  const unsent = [...claimed].filter(([, got]) => !got.has('sent') && (got.has('failed') || got.has('gone')));
+  await db.release(env.DB, unsent.map(([item]) => item));
   await db.recordResults(env.DB, byDevice, now);
   return counts;
 }
