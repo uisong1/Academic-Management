@@ -68,6 +68,41 @@ describe('toIcs', () => {
     }
   });
 
+  it('구독 파일에만 서울 시간대를 넣어, 일정이 없어도 구성 요소가 하나 있다', () => {
+    const zone = [
+      'BEGIN:VTIMEZONE', 'TZID:Asia/Seoul', 'BEGIN:STANDARD', 'DTSTART:19700101T000000',
+      'TZOFFSETFROM:+0900', 'TZOFFSETTO:+0900', 'TZNAME:KST', 'END:STANDARD', 'END:VTIMEZONE',
+    ].join('\r\n');
+    expect(toIcs([], NOW, { subscription: true })).toContain(`\r\n${zone}\r\nEND:VCALENDAR\r\n`);
+    expect(toIcs([item()], NOW, { subscription: true })).toContain(zone);
+    expect(toIcs([], NOW)).not.toContain('VTIMEZONE');
+  });
+
+  it('접는 자리는 길이와 글자 종류에 상관없이 75바이트 규칙 그대로다', () => {
+    // 글자마다 바이트를 세는 기준 구현
+    const reference = (line: string) => {
+      let out = '';
+      let size = 0;
+      for (const char of line) {
+        const bytes = Buffer.byteLength(char);
+        if (size + bytes > 75) {
+          out += '\r\n ';
+          size = 1;
+        }
+        out += char;
+        size += bytes;
+      }
+      return out;
+    };
+    const head = 'LOCATION:';
+    for (const unit of ['a', 'é', '가', '😀', 'ab가', '\t']) {
+      for (let length = 1; length <= 160; length++) {
+        const place = unit.repeat(length);
+        expect(toIcs([item({ place })], NOW)).toContain(`\r\n${reference(head + place)}\r\nEND:VEVENT`);
+      }
+    }
+  });
+
   it('완료한 과제는 뺀다', () => {
     expect(toIcs([item({ kind: 'assignment', done: true })], NOW)).not.toContain('VEVENT');
   });

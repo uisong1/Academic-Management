@@ -126,6 +126,37 @@ describe('가입과 이용 흐름 세기', () => {
     ]);
   });
 
+  it('학기권 기간에 한 가져오기는 무료 횟수를 다 쓴 것으로 세지 않는다', async () => {
+    const email = 'metric-pass@example.com';
+    const { cookie } = await t.signup(email);
+    const start = Date.now();
+    const end = start + 3_600_000;
+    await t.grantPass(email, { startsAt: start, endsAt: end });
+    const load = async (now: number) => {
+      const body = { id: crypto.randomUUID(), items: [input(1)] };
+      expect((await t.call('POST', '/api/imports', { cookie, body, now })).status).toBe(201);
+      return (await signups()).some(({ name }) => name === 'imports_5');
+    };
+    for (let n = 0; n < 6; n++) expect(await load(start + n)).toBe(false);
+    // 끝난 뒤에는 기간 밖 횟수만 다섯 번째에 센다.
+    for (let n = 1; n <= 5; n++) expect(await load(end + n)).toBe(n === 5);
+  });
+
+  it('환불한 학기권은 환불 전의 가져오기만 빼고 센다', async () => {
+    const email = 'metric-refund@example.com';
+    const { cookie } = await t.signup(email);
+    const start = Date.now();
+    const refund = start + 1000;
+    await t.grantPass(email, { startsAt: start, endsAt: start + 3_600_000, revokedAt: refund });
+    const load = async (now: number) => {
+      const body = { id: crypto.randomUUID(), items: [input(1)] };
+      expect((await t.call('POST', '/api/imports', { cookie, body, now })).status).toBe(201);
+      return (await signups()).some(({ name }) => name === 'imports_5');
+    };
+    for (let n = 0; n < 4; n++) expect(await load(start + n)).toBe(false);
+    for (let n = 0; n < 5; n++) expect(await load(refund + n)).toBe(n === 4);
+  });
+
   it('실제 계정과 시험 계정을 나누고, 탈퇴하면 단계 기록은 지우고 합계만 남긴다', async () => {
     await t.db
       .prepare("INSERT INTO users (id, email, pw_salt, pw_hash, recovery_hash, created_at, is_test) VALUES ('real', 'r@example.com', '', '', '', ?, 0)")

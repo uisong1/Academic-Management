@@ -11,6 +11,7 @@ import { ItemForm } from './ItemForm';
 import { MonthCalendar } from './MonthCalendar';
 import { EMPTY_PASTE, afterImport, withoutSaved } from './pasteDraft';
 import { PasteImport } from './PasteImport';
+import { FEED_UNSURE } from './CalendarFeed';
 import { Settings, type Authed } from './Settings';
 import { createSync } from './sync';
 import { Button } from './ui';
@@ -420,9 +421,13 @@ export function Home({
     change(async () => {
       const { url } = await authed(async () => {
         await checkAccount();
-        return confirmed('주소를 만들었는지 확인하지 못했어요. 다시 눌러 주세요.', () =>
-          api<{ url: string }>('POST', '/api/feed'),
-        );
+        try {
+          return await api<{ url: string }>('POST', '/api/feed');
+        } catch (error) {
+          // 처리됐는지 모르는 실패는 따로 표시한다. 새로 만들던 중이면 예전 주소가 이미 막혔을 수 있다.
+          if (!isUnsure(error)) throw error;
+          throw new ApiFailure(error.status, FEED_UNSURE, '주소를 만들었는지 확인하지 못했어요. 다시 눌러 주세요.');
+        }
       });
       setMe((current) => current && { ...current, feed: { createdAt: Date.now() } });
       return url;

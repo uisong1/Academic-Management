@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from '../functions/_lib/crypto';
 import { toIcs } from '../shared/ics';
+import { addDays, kstNow } from '../shared/kst';
 import type { Item } from '../shared/types';
 import { createTestApi, ORIGIN, type CallOptions } from './helpers/api';
 import { addItem, dump, get, userIdOf } from './helpers/schedule';
@@ -78,7 +79,48 @@ describe('구독 파일', () => {
     await grant();
     const res = await fetchFeed((await create()).path);
     expect(res.status).toBe(200);
-    expect(await res.text()).not.toContain('BEGIN:VEVENT');
+    const text = await res.text();
+    expect(text).not.toContain('BEGIN:VEVENT');
+    // RFC 5545는 달력에 구성 요소가 하나는 있어야 한다.
+    expect(text).toContain('BEGIN:VTIMEZONE\r\nTZID:Asia/Seoul\r\n');
+  });
+
+  it('90일 전(한국 날짜)부터의 일정만 담고, 내려받는 파일에는 모두 담는다', async () => {
+    await grant();
+    const today = kstNow(T).date;
+    await addItem(api, cookie, { title: '구십일 전', dueDate: addDays(today, -90) });
+    await addItem(api, cookie, { title: '구십일일 전', dueDate: addDays(today, -91) });
+    await addItem(api, cookie, { title: '한참 뒤', dueDate: addDays(today, 200) });
+    const text = await (await fetchFeed((await create()).path)).text();
+    expect(text).toContain('구십일 전');
+    expect(text).toContain('한참 뒤');
+    expect(text).not.toContain('구십일일 전');
+    expect(await (await call('GET', '/api/calendar.ics')).text()).toContain('구십일일 전');
+  });
+
+  it('검색에 올리지 말라고 알린다', async () => {
+    await grant();
+    expect((await fetchFeed((await create()).path)).headers.get('X-Robots-Tag')).toBe('noindex');
+  });
+
+  it('HEAD는 살아 있는 주소에만 GET과 같은 헤더로 본문 없이 200이다', async () => {
+    await grant();
+    await addItem(api, cookie);
+    const { path } = await create();
+    const head = (target: string, now = T) => api.call('HEAD', target, { origin: null, now });
+    const got = await fetchFeed(path);
+    const res = await head(path);
+    expect(res.status).toBe(200);
+    expect(Object.fromEntries(res.headers)).toEqual(Object.fromEntries(got.headers));
+    expect(await res.text()).toBe('');
+
+    // 그 밖의 HEAD는 지금처럼 없는 주소와 같은 404다.
+    const none = await snapshot(await head('/api/none'));
+    expect(none[0]).toBe(404);
+    for (const target of [`/api/feed/${'x'.repeat(43)}.ics`, '/api/feed/short', '/api/me', '/api/items']) {
+      expect(await snapshot(await head(target))).toEqual(none);
+    }
+    expect(await snapshot(await head(path, END))).toEqual(none);
   });
 
   it('모양이 틀린 주소도 같은 404다', async () => {
@@ -191,5 +233,7 @@ it('내려받는 파일에는 구독용 줄이 없다', async () => {
   expect(download).toBe(toIcs(items, T));
   expect(download).not.toMatch(/X-WR-CALNAME|REFRESH-INTERVAL|X-PUBLISHED-TTL/);
   const extra = 'X-WR-CALNAME:시험과제 달력\r\nREFRESH-INTERVAL;VALUE=DURATION:PT6H\r\nX-PUBLISHED-TTL:PT6H\r\n';
-  expect(toIcs(items, T, { subscription: true }).replace(extra, '')).toBe(download);
+  const subscribed = toIcs(items, T, { subscription: true });
+  expect(download).not.toContain('VTIMEZONE');
+  expect(subscribed.replace(extra, '').replace(/BEGIN:VTIMEZONE[\s\S]*END:VTIMEZONE\r\n/, '')).toBe(download);
 });

@@ -14,11 +14,13 @@ type ItemRow = Omit<Item, 'done'> & { done: number };
 
 const toItem = (row: ItemRow): Item => ({ ...row, done: row.done === 1 });
 
-/** 날짜, 시각 순. 시각 미정은 그날의 끝. */
-export async function listItems(db: D1Database, userId: string): Promise<Item[]> {
+/** 날짜, 시각 순. 시각 미정은 그날의 끝. since를 주면 그 날짜부터만 읽는다. */
+export async function listItems(db: D1Database, userId: string, since = ''): Promise<Item[]> {
   const { results } = await db
-    .prepare(`${SELECT_ITEMS} ORDER BY i.due_date, i.due_time IS NULL, i.due_time, i.created_at, i.rowid`)
-    .bind(userId)
+    .prepare(
+      `${SELECT_ITEMS} AND i.due_date >= ? ORDER BY i.due_date, i.due_time IS NULL, i.due_time, i.created_at, i.rowid`,
+    )
+    .bind(userId, since)
     .all<ItemRow>();
   return results.map(toItem);
 }

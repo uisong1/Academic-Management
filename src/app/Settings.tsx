@@ -193,6 +193,7 @@ export function Settings({
   }) {
   const file = useAction();
   const logout = useAction();
+  const [feedBusy, setFeedBusy] = useState(false);
 
   // 휴대폰이 캘린더로 바로 열 수 있게 주소를 그대로 연다. 그 전에 로그인부터 확인한다.
   const download = () =>
@@ -205,7 +206,7 @@ export function Settings({
     });
 
   return (
-    <Modal title="설정" onClose={onClose}>
+    <Modal title="설정" locked={feedBusy} onClose={onClose}>
       <div className="modal-body settings">
         <section>
           <h3>과목</h3>
@@ -235,7 +236,7 @@ export function Settings({
         </section>
         <section>
           <h3>캘린더 구독</h3>
-          <CalendarFeed pass={me?.pass} feed={me?.feed} onCreate={onCreate} onRemove={onRemove} />
+          <CalendarFeed pass={me?.pass} feed={me?.feed} onCreate={onCreate} onRemove={onRemove} onBusy={setFeedBusy} />
         </section>
         <section>
           <h3>계정</h3>

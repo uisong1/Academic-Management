@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { kstNow, formatDate } from '../../shared/kst';
 import type { Me } from '../../shared/types';
+import { ApiFailure } from './api';
 import { Button, ErrorText, Field, useAction, useInline } from './ui';
+
+/** 만들기 요청이 처리됐는지 알 수 없을 때 onCreate가 던지는 ApiFailure의 code */
+export const FEED_UNSURE = 'feed_unsure';
 
 export interface FeedActions {
   /** 새 주소를 만들어 돌려준다. 실패하면 던진다. */
@@ -15,7 +19,10 @@ export function CalendarFeed({
   feed,
   onCreate,
   onRemove,
+  onBusy,
 }: FeedActions & {
+  /** 처리 중인지 알린다. 그동안 창을 닫으면 새 주소를 잃는다. */
+  onBusy: (busy: boolean) => void;
   /** 아직 모르면 undefined */
   pass: Me['pass'] | undefined;
   feed: Me['feed'] | undefined;
@@ -26,6 +33,9 @@ export function CalendarFeed({
   const [status, setStatus] = useState('');
   const box = useRef<HTMLDivElement>(null);
   const shown = useRef(false);
+
+  // 화면에 그리기 전에 알려야 누르자마자 닫는 틈이 없다.
+  useLayoutEffect(() => onBusy(busy), [busy]);
 
   // 새 주소는 그 칸으로, 닫은 뒤에는 남은 첫 버튼으로 초점을 옮긴다.
   useEffect(() => {
@@ -43,16 +53,31 @@ export function CalendarFeed({
   const create = () =>
     run(async () => {
       setStatus('');
-      setUrl(await onCreate());
+      try {
+        setUrl(await onCreate());
+      } catch (failure) {
+        if (mode !== 'rotate' || !(failure instanceof ApiFailure) || failure.code !== FEED_UNSURE) throw failure;
+        // 보이던 주소는 이미 막혔을 수 있어 지운다.
+        setUrl('');
+        close();
+        throw new ApiFailure(
+          failure.status,
+          failure.code,
+          '구독 주소가 바뀌었을 수 있어요. 새로 만들기를 눌러 다시 만들어 주세요.',
+        );
+      }
       close();
     });
 
   const off = () =>
     run(async () => {
+      // 학기권이 없으면 끈 뒤에 남는 버튼이 없어, 창 제목에 초점을 둔다.
+      const dialog = area.current?.closest('dialog');
       await onRemove();
       setUrl('');
       setStatus('구독을 껐어요.');
       close();
+      if (!pass) dialog?.querySelector('h2')?.focus();
     });
 
   async function copy() {
@@ -65,15 +90,51 @@ export function CalendarFeed({
     }
   }
 
+  const offConfirm = (
+    <div role="group" aria-label="구독 끄기 확인">
+      <p>구독을 끄면 이 주소로는 더 이상 일정을 읽을 수 없어요.</p>
+      <div className="actions">
+        <Button look="danger" busy={busy} onClick={off}>
+          {busy ? '끄는 중' : '끄기'}
+        </Button>
+        <Button autoFocus onClick={back}>
+          그대로 두기
+        </Button>
+      </div>
+    </div>
+  );
+  const offButton = (
+    <Button look="text" data-opens="off" onClick={() => open('off')}>
+      구독 끄기
+    </Button>
+  );
+  const statusLine = (
+    <p role="status" className="feed-status">
+      {status}
+    </p>
+  );
+
   if (pass === undefined) return <p className="hint">불러오는 중이에요.</p>;
-  if (!pass) return <p>학기권 기능이에요. 준비 중이에요.</p>;
+  if (!pass) {
+    const soon = <p>학기권 기능이에요. 준비 중이에요.</p>;
+    if (!feed && !status) return soon;
+    // 학기권이 끝나도 남아 있는 주소는 여기서 끌 수 있다.
+    return (
+      <div ref={area} className="feed">
+        {feed ? <p>학기권이 끝나서 구독 주소가 멈췄어요.</p> : soon}
+        {statusLine}
+        {feed && (mode === 'off' ? offConfirm : offButton)}
+        <ErrorText>{error}</ErrorText>
+      </div>
+    );
+  }
 
   const on = !!url || !!feed;
   return (
     <div ref={area} className="feed">
       <p>휴대폰이나 PC 캘린더에 주소를 한 번 넣으면, 바꾼 일정도 따라가요.</p>
       <p className="hint">
-        주소를 아는 사람은 누구나 일정을 볼 수 있어요. 남에게 보내지 마세요. 캘린더 앱이 새로 읽는 데 하루쯤 걸릴 수 있어요.
+        주소를 아는 사람은 누구나 일정을 볼 수 있어요. 남에게 보내지 마세요. 캘린더 앱이 새로 읽는 데 하루쯤 걸릴 수 있어요. 90일 전 일정부터 담겨요.
       </p>
 
       {url && (
@@ -104,9 +165,7 @@ export function CalendarFeed({
           </div>
         </div>
       )}
-      <p role="status" className="feed-status">
-        {status}
-      </p>
+      {statusLine}
 
       {!url && feed && (
         <p>
@@ -127,25 +186,13 @@ export function CalendarFeed({
           </div>
         </div>
       ) : mode === 'off' ? (
-        <div role="group" aria-label="구독 끄기 확인">
-          <p>구독을 끄면 이 주소로는 더 이상 일정을 읽을 수 없어요.</p>
-          <div className="actions">
-            <Button look="danger" busy={busy} onClick={off}>
-              {busy ? '끄는 중' : '끄기'}
-            </Button>
-            <Button autoFocus onClick={back}>
-              그대로 두기
-            </Button>
-          </div>
-        </div>
+        offConfirm
       ) : on ? (
         <div className="actions">
           <Button data-opens="rotate" onClick={() => open('rotate')}>
             새로 만들기
           </Button>
-          <Button look="text" data-opens="off" onClick={() => open('off')}>
-            구독 끄기
-          </Button>
+          {offButton}
         </div>
       ) : (
         <Button busy={busy} onClick={create}>

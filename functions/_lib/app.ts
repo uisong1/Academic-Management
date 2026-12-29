@@ -27,6 +27,8 @@ const routes = new Map<string, Handler>([
   ['POST /api/feed', feed.createFeed],
   ['DELETE /api/feed', feed.deleteFeed],
   ['GET /api/feed/:id', feed.readFeed],
+  // 주소를 더하기 전에 HEAD로 확인하는 캘린더 앱이 있다.
+  ['HEAD /api/feed/:id', feed.readFeed],
 ]);
 
 export async function handleApi(

@@ -24,6 +24,15 @@ function fold(line: string): string {
   // UTF-16 한 칸은 UTF-8로 3바이트를 넘지 않는다.
   if (line.length * 3 <= MAX_LINE_BYTES) return line;
   const chunks: string[] = [];
+  // 영문과 숫자뿐이면 한 글자가 1바이트라, 글자를 하나씩 세지 않는다.
+  if (!/[^\x00-\x7F]/.test(line)) {
+    if (line.length <= MAX_LINE_BYTES) return line;
+    chunks.push(line.slice(0, MAX_LINE_BYTES));
+    for (let at = MAX_LINE_BYTES; at < line.length; at += MAX_LINE_BYTES - 1) {
+      chunks.push(line.slice(at, at + MAX_LINE_BYTES - 1));
+    }
+    return chunks.join('\r\n ');
+  }
   let start = 0;
   let end = 0;
   let size = 0;
@@ -75,14 +84,27 @@ const SUBSCRIPTION_HEADERS = [
   'X-PUBLISHED-TTL:PT6H',
 ];
 
-/** 완료한 과제를 뺀 일정을 iCalendar(RFC 5545) 글로 만든다. subscription이면 구독용 줄을 더한다. */
+/** RFC 5545는 달력에 구성 요소가 하나는 있어야 한다. 일정이 없는 구독도 읽히게 늘 넣는다. */
+const SEOUL_TIMEZONE = [
+  'BEGIN:VTIMEZONE',
+  'TZID:Asia/Seoul',
+  'BEGIN:STANDARD',
+  'DTSTART:19700101T000000',
+  'TZOFFSETFROM:+0900',
+  'TZOFFSETTO:+0900',
+  'TZNAME:KST',
+  'END:STANDARD',
+  'END:VTIMEZONE',
+];
+
+/** 완료한 과제를 뺀 일정을 iCalendar(RFC 5545) 글로 만든다. subscription이면 구독용 줄과 시간대를 더한다. */
 export function toIcs(items: Item[], now: number, { subscription = false } = {}): string {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//academic-management//schedule//KO',
     'CALSCALE:GREGORIAN',
-    ...(subscription ? SUBSCRIPTION_HEADERS : []),
+    ...(subscription ? [...SUBSCRIPTION_HEADERS, ...SEOUL_TIMEZONE] : []),
     ...items.filter((item) => !item.done).flatMap((item) => event(item, now)),
     'END:VCALENDAR',
   ];
